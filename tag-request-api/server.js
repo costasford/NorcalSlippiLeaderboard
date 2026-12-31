@@ -67,6 +67,82 @@ function discordMessagesUrl(channelId) {
   return `https://discord.com/api/v${DISCORD_API_VERSION}/channels/${channelId}/messages`;
 }
 
+// Posts a message as the bot. Throws on a non-2xx so each caller decides
+// whether a failure is fatal (tag requests) or best-effort (announcements).
+async function postDiscordMessage({
+  fetchImpl, botToken, channelId, body,
+}) {
+  const res = await fetchImpl(discordMessagesUrl(channelId), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bot ${botToken}`,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`Discord responded ${res.status}`);
+  }
+}
+
+// The cron job writes timestamp.json after every successful run (~11 min
+// apart). An hour without one means several runs in a row failed or the
+// job is down - long enough not to alert on one Slippi API hiccup.
+const STALE_AFTER_MS = 60 * 60 * 1000;
+const STALENESS_CHECK_EVERY_MS = 5 * 60 * 1000;
+
+const formatAge = (ms) => {
+  const totalMinutes = Math.floor(ms / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours >= 48) return `${Math.floor(hours / 24)} days`;
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+};
+
+/**
+ * Alerts once when the leaderboard data goes stale, and once more when it
+ * recovers. It lives in this container rather than in the cron job because
+ * a crashed or hung cron job can't report on itself; this one shares the
+ * data volume and already holds the bot token.
+ *
+ * `alerted` is only flipped after notify() succeeds, so a failed post is
+ * retried on the next check instead of being silently lost.
+ */
+function createStalenessWatchdog({
+  timestampPath,
+  notify,
+  staleAfterMs = STALE_AFTER_MS,
+  now = Date.now,
+  readFile = (p) => fs.readFile(p, 'utf-8'),
+}) {
+  let alerted = false;
+
+  const check = async () => {
+    let updated = null;
+    try {
+      ({ updated } = JSON.parse(await readFile(timestampPath)));
+    } catch (error) {
+      // Missing or unreadable counts as stale - there's no data to trust.
+    }
+    const ageMs = typeof updated === 'number' ? now() - updated : Infinity;
+    const stale = ageMs > staleAfterMs;
+
+    if (stale && !alerted) {
+      const when = Number.isFinite(ageMs)
+        ? `The last update was ${formatAge(ageMs)} ago (${new Date(updated).toISOString().slice(0, 16).replace('T', ' ')} UTC).`
+        : 'timestamp.json is missing or unreadable.';
+      await notify(`⚠️ **Leaderboard data is stale.** ${when} The cron job may be down, or Slippi's API may be failing. Check \`docker logs norcalslippileaderboard-leaderboard-cron-1\` on the droplet.`);
+      alerted = true;
+    } else if (!stale && alerted) {
+      await notify(`✅ **Leaderboard data is updating again** (last update ${formatAge(ageMs)} ago).`);
+      alerted = false;
+    }
+    return { stale, ageMs };
+  };
+
+  return { check };
+}
+
 // Signs {action, code, exp} into a compact, tamper-evident token so the
 // Approve/Reject links in the Discord message can carry out (or discard) a
 // specific request without any server-side session state. Anyone with the
@@ -221,20 +297,15 @@ function createServer({
     if (context) lines.push(`Context: ${context}`);
 
     try {
-      const discordRes = await fetchImpl(discordMessagesUrl(channelId), {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bot ${botToken}`,
-        },
-        body: JSON.stringify({
+      await postDiscordMessage({
+        fetchImpl,
+        botToken,
+        channelId,
+        body: {
           content: lines.join('\n'),
           components: buildApprovalComponents(action, connectCode),
-        }),
+        },
       });
-      if (!discordRes.ok) {
-        throw new Error(`Discord responded ${discordRes.status}`);
-      }
     } catch (error) {
       console.error('Failed to post tag request to Discord:', error);
       sendJson(res, 502, { error: 'Could not deliver the request right now. Please try again later.' });
@@ -251,19 +322,12 @@ function createServer({
     if (!announceChannelId) return;
     const verb = payload.action === 'add' ? 'added to' : 'removed from';
     try {
-      const discordRes = await fetchImpl(discordMessagesUrl(announceChannelId), {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bot ${botToken}`,
-        },
-        body: JSON.stringify({
-          content: `\`${payload.code}\` was ${verb} the Melee leaderboard.`,
-        }),
+      await postDiscordMessage({
+        fetchImpl,
+        botToken,
+        channelId: announceChannelId,
+        body: { content: `\`${payload.code}\` was ${verb} the Melee leaderboard.` },
       });
-      if (!discordRes.ok) {
-        throw new Error(`Discord responded ${discordRes.status}`);
-      }
     } catch (error) {
       console.error('Failed to post leaderboard announcement:', error);
     }
@@ -343,6 +407,8 @@ function createServer({
 
 module.exports = {
   createServer,
+  createStalenessWatchdog,
+  formatAge,
   sanitizeForDiscord,
   CONNECT_CODE_RE,
   signApprovalToken,
@@ -362,6 +428,7 @@ if (require.main === module) {
   }
 
   const port = process.env.PORT || 3001;
+  const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
   const server = createServer({
     botToken,
     channelId,
@@ -369,9 +436,27 @@ if (require.main === module) {
     allowedOrigin: process.env.ALLOWED_ORIGIN || 'https://costasford.github.io',
     approvalSecret: process.env.APPROVAL_SECRET || null,
     publicBaseUrl: process.env.PUBLIC_BASE_URL || null,
-    rosterPath: path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), 'roster.json'),
+    rosterPath: path.join(dataDir, 'roster.json'),
   });
   server.listen(port, () => {
     console.log(`tag-request-api listening on ${port}`);
   });
+
+  const alertChannelId = process.env.DISCORD_ALERT_CHANNEL_ID;
+  if (alertChannelId) {
+    const watchdog = createStalenessWatchdog({
+      timestampPath: path.join(dataDir, 'timestamp.json'),
+      notify: (content) => postDiscordMessage({
+        fetchImpl: fetch, botToken, channelId: alertChannelId, body: { content },
+      }),
+    });
+    const runCheck = () => watchdog.check().catch((error) => {
+      console.error('Staleness check failed (will retry):', error);
+    });
+    runCheck();
+    setInterval(runCheck, STALENESS_CHECK_EVERY_MS);
+    console.log('Staleness watchdog enabled.');
+  } else {
+    console.warn('DISCORD_ALERT_CHANNEL_ID is not set - stale-data alerts are disabled.');
+  }
 }

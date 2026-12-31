@@ -10,7 +10,8 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const {
-  createServer, sanitizeForDiscord, CONNECT_CODE_RE, signApprovalToken, verifyApprovalToken,
+  createServer, createStalenessWatchdog, formatAge,
+  sanitizeForDiscord, CONNECT_CODE_RE, signApprovalToken, verifyApprovalToken,
 } = require('../server');
 
 const BOT_TOKEN = 'test-bot-token';
@@ -387,5 +388,81 @@ describe('GET /tag-request/approve and /reject', () => {
     });
     const res = await fetch(`${baseUrl}/tag-request/approve?token=${encodeURIComponent(token)}`);
     expect(res.status).toBe(500);
+  });
+});
+
+describe('formatAge', () => {
+  it.each([
+    [5 * 60000, '5m'],
+    [65 * 60000, '1h 5m'],
+    [3 * 24 * 3600000, '3 days'],
+  ])('formats %p ms as %p', (ms, expected) => {
+    expect(formatAge(ms)).toBe(expected);
+  });
+});
+
+describe('createStalenessWatchdog', () => {
+  const HOUR = 60 * 60 * 1000;
+  const T0 = Date.UTC(2026, 11, 31, 12, 0);
+
+  // A controllable clock + timestamp file, so a test can jump time forward
+  // and "write" a new cron run without touching the filesystem.
+  const setup = ({ updated = T0, notify = jest.fn().mockResolvedValue() } = {}) => {
+    const state = { now: T0, updated };
+    const watchdog = createStalenessWatchdog({
+      timestampPath: '/data/timestamp.json',
+      notify,
+      now: () => state.now,
+      readFile: async () => {
+        if (state.updated === null) throw new Error('ENOENT');
+        return JSON.stringify({ updated: state.updated });
+      },
+    });
+    return { state, watchdog, notify };
+  };
+
+  it('stays quiet while data is fresh', async () => {
+    const { state, watchdog, notify } = setup();
+    state.now = T0 + 30 * 60000;
+    expect((await watchdog.check()).stale).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('alerts once when data goes stale, not on every check', async () => {
+    const { state, watchdog, notify } = setup();
+    state.now = T0 + HOUR + 60000;
+    await watchdog.check();
+    state.now += 5 * 60000;
+    await watchdog.check();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0][0]).toMatch(/stale.*1h 1m ago \(2026-12-31 12:00 UTC\)/);
+  });
+
+  it('posts a recovery message once data updates again', async () => {
+    const { state, watchdog, notify } = setup();
+    state.now = T0 + 2 * HOUR;
+    await watchdog.check();
+    state.updated = state.now - 60000;
+    await watchdog.check();
+    await watchdog.check();
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify.mock.calls[1][0]).toMatch(/updating again/);
+  });
+
+  it('treats a missing timestamp file as stale', async () => {
+    const { watchdog, notify } = setup({ updated: null });
+    expect((await watchdog.check()).stale).toBe(true);
+    expect(notify.mock.calls[0][0]).toMatch(/missing or unreadable/);
+  });
+
+  it('retries the alert on the next check if posting it failed', async () => {
+    const notify = jest.fn()
+      .mockRejectedValueOnce(new Error('Discord responded 500'))
+      .mockResolvedValue();
+    const { state, watchdog } = setup({ notify });
+    state.now = T0 + 2 * HOUR;
+    await expect(watchdog.check()).rejects.toThrow('Discord responded 500');
+    await watchdog.check();
+    expect(notify).toHaveBeenCalledTimes(2);
   });
 });

@@ -17,6 +17,7 @@ Fork of [Grantismo/CoSlippiLeaderboard](https://github.com/Grantismo/CoSlippiLea
 - **Rating-settling flag** — players ranked on fewer than 10 counted sets show a "Rating still settling (N sets)" note, since their rating is still volatile
 - **Tag requests** — add/remove requests via an on-site form (see below) or a GitHub Issue, no account required either way
 - **Graceful failure handling** — an error boundary keeps a bad player record or a Slippi API hiccup from taking down the whole page
+- **Stale-data warnings** — if the data hasn't updated for an hour, the page shows a banner saying rankings may be out of date, and (optionally) the bot alerts a staff Discord channel
 
 ## How it works
 
@@ -99,6 +100,10 @@ If `APPROVAL_SECRET` and `PUBLIC_BASE_URL` are both set, every Discord message g
 Clicking Approve twice (or clicking it after someone already hand-edited `roster.json` to the same effect) is a safe no-op — applying the same add/remove twice doesn't double up or error. Leave `APPROVAL_SECRET`/`PUBLIC_BASE_URL` unset to disable the buttons entirely; requests still post to Discord, and approving one goes back to editing `roster.json` by hand.
 
 Optionally, set `DISCORD_ANNOUNCE_CHANNEL_ID` to a public channel to post a follow-up message there whenever a request is actually approved (e.g. "CRSH#514 was added to the Melee leaderboard."), so roster changes have visibility beyond the mod-only channel. No-op approvals and rejects don't announce; leave it unset to keep approvals mod-only.
+
+### Stale-data alerts
+
+Set `DISCORD_ALERT_CHANNEL_ID` to a staff-only channel and `tag-request-api` checks `timestamp.json` (on the shared volume) every 5 minutes. If the cron job hasn't completed a run for an hour, it posts one alert there, then a single "updating again" message once data recovers. The watchdog lives in this container rather than in the cron job because a crashed or hung cron job can't report on itself. It can't catch the whole droplet going down; use an external uptime monitor for that.
 
 ## Settings
 

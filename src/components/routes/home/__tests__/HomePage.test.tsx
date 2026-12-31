@@ -208,6 +208,17 @@ describe('HomePage', () => {
     )).toBe(false);
   });
 
+  it('does not warn about stale data when it was updated recently', async () => {
+    await renderAndWaitForLoad();
+    expect(screen.queryByText(/haven't updated/)).not.toBeInTheDocument();
+  });
+
+  it('warns that rankings may be out of date when the data is over an hour old', async () => {
+    mockFetchResponses({ '/timestamp.json': { updated: Date.now() - 2 * 60 * 60 * 1000 } });
+    await renderAndWaitForLoad();
+    expect(screen.getByText(/haven't updated since 2 hours ago/)).toBeInTheDocument();
+  });
+
   it('shows an error message when the players fetch fails', async () => {
     mockFetchResponses({ '/players.json': null });
     render(<HomePage />);

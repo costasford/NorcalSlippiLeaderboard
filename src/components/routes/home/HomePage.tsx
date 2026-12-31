@@ -10,6 +10,12 @@ import * as settings from '../../../../settings';
 
 dayjs.extend(relativeTime);
 
+// The cron job updates the data roughly every 11 minutes, so an hour
+// without an update means several runs in a row failed - worth warning
+// visitors that the rankings they're looking at may be out of date.
+// (Matches STALE_AFTER_MS in tag-request-api, which alerts the mods.)
+export const STALE_AFTER_MS = 60 * 60 * 1000;
+
 const setCount = (player: Player) => player.rankedNetplayProfile.wins
     + player.rankedNetplayProfile.losses;
 
@@ -44,6 +50,7 @@ export default function HomePage() {
   const [players, setPlayers] = useState<Player[] | null>(null);
   const [updatedAt, setUpdatedAt] = useState<dayjs.Dayjs | null>(null);
   const [updateDesc, setUpdateDesc] = useState('');
+  const [isStale, setIsStale] = useState(false);
   const [error, setError] = useState(false);
   const [weeklyMovers, setWeeklyMovers] = useState<WeeklyMoversData | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -95,6 +102,7 @@ export default function HomePage() {
           const ts = dayjs(timestamp.updated);
           setUpdatedAt(ts);
           setUpdateDesc(ts.fromNow());
+          setIsStale(dayjs().diff(ts) > STALE_AFTER_MS);
         }
       } catch (e) {
         setError(true);
@@ -103,12 +111,14 @@ export default function HomePage() {
     load();
   }, []);
 
-  // continuously update the "updated X ago" label
+  // continuously update the "updated X ago" label (and the stale warning,
+  // so it appears on a tab left open, not just on a fresh load)
   useEffect(() => {
     if (!updatedAt) return undefined;
-    const interval = setInterval(
-      () => setUpdateDesc(updatedAt.fromNow()), 1000 * 60,
-    );
+    const interval = setInterval(() => {
+      setUpdateDesc(updatedAt.fromNow());
+      setIsStale(dayjs().diff(updatedAt) > STALE_AFTER_MS);
+    }, 1000 * 60);
     return () => {
       clearInterval(interval);
     };
@@ -142,6 +152,11 @@ export default function HomePage() {
           <div className="p-1 text-gray-300">
             {`Updated ${updateDesc}`}
           </div>
+          {isStale && (
+            <div role="status" className="m-2 px-3 py-2 max-w-md text-center text-sm rounded border border-amber-500 bg-amber-900/40 text-amber-200">
+              {`Heads up: the rankings haven't updated since ${updateDesc}, so they may be out of date.`}
+            </div>
+          )}
           <TagRequestForm />
           {weeklyMovers && (
             <ErrorBoundary fallbackMessage="Couldn't show this week's movers - try refreshing.">

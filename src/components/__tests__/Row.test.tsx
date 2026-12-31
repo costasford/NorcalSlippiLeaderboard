@@ -1,10 +1,18 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Row } from '../Row';
 import { Player } from '../../lib/player';
+import { loadRatingHistory } from '../../lib/ratingHistory';
 
 jest.mock('../Characters', () => ({
   Characters: () => <div data-testid="characters" />,
 }));
+
+// Keep the real ratingSeries, but stub the network fetch.
+jest.mock('../../lib/ratingHistory', () => ({
+  ...jest.requireActual('../../lib/ratingHistory'),
+  loadRatingHistory: jest.fn(),
+}));
+const loadRatingHistoryMock = loadRatingHistory as jest.Mock;
 
 const basePlayer = (overrides: Partial<Player> = {}): Player => ({
   displayName: 'TestPlayer',
@@ -149,5 +157,73 @@ describe('Row', () => {
     });
     renderRow(player);
     expect(screen.queryByText(/still settling/)).not.toBeInTheDocument();
+  });
+});
+
+describe('Row rating history', () => {
+  const history = {
+    dates: ['2026-12-01', '2026-12-15'],
+    players: { 'TEST#123': { rating: [900, 950], rank: [5, 4] } },
+  };
+
+  beforeEach(() => {
+    loadRatingHistoryMock.mockReset();
+  });
+
+  it('opens a chart panel under the row and fetches history on first open', async () => {
+    loadRatingHistoryMock.mockResolvedValue(history);
+    renderRow(basePlayer());
+
+    const button = screen.getByRole('button', { name: 'Show rating history for TestPlayer' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Loading rating history...')).toBeInTheDocument();
+    // 900 on Dec 1 -> the live 1000 rating from basePlayer
+    expect(await screen.findByRole('img', { name: /rating went from/ })).toHaveAccessibleName(
+      "TestPlayer's rating went from 900 on Dec 1 to 1000 now.",
+    );
+  });
+
+  it('closes again, and reopening reuses the data already loaded', async () => {
+    loadRatingHistoryMock.mockResolvedValue(history);
+    renderRow(basePlayer());
+    const button = screen.getByRole('button', { name: /rating history/ });
+
+    // The rank icon is also an <img>, so pick out the chart by its name.
+    const chart = { name: /rating went from/ };
+    fireEvent.click(button);
+    await screen.findByRole('img', chart);
+    fireEvent.click(button);
+    expect(screen.queryByRole('img', chart)).not.toBeInTheDocument();
+    fireEvent.click(button);
+
+    expect(screen.getByRole('img', chart)).toBeInTheDocument();
+    expect(loadRatingHistoryMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows an error message if the history fails to load', async () => {
+    loadRatingHistoryMock.mockRejectedValue(new Error('404'));
+    renderRow(basePlayer());
+
+    fireEvent.click(screen.getByRole('button', { name: /rating history/ }));
+
+    expect(await screen.findByText(/Couldn't load rating history/)).toBeInTheDocument();
+  });
+
+  it('has no history button for a player with no ranked games', () => {
+    renderRow(basePlayer({
+      rankedNetplayProfile: {
+        ratingOrdinal: 0,
+        ratingUpdateCount: 0,
+        wins: 0,
+        losses: 0,
+        dailyGlobalPlacement: null,
+        dailyRegionalPlacement: null,
+        characters: [],
+      },
+    }));
+    expect(screen.queryByRole('button', { name: /rating history/ })).not.toBeInTheDocument();
   });
 });

@@ -6,6 +6,7 @@ import {
   toSnapshot,
   recordHistorySnapshot,
   writeWeeklyMovers,
+  writeRatingHistory,
   HISTORY_RETENTION_DAYS,
   WEEKLY_MOVERS_TARGET_DAYS,
 } from '../fetchStats';
@@ -265,5 +266,53 @@ describe('writeWeeklyMovers', () => {
     const gainerCodes = movers.gainers.map((m: { code: string }) => m.code);
     const loserCodes = movers.losers.map((m: { code: string }) => m.code);
     expect(gainerCodes.filter((c: string) => loserCodes.includes(c))).toHaveLength(0);
+  });
+});
+
+describe('writeRatingHistory', () => {
+  const readRatingHistory = () => JSON.parse(
+    fs.readFileSync(path.join(dataDir, 'rating-history.json'), 'utf-8'),
+  );
+
+  it('lines each player up against the snapshot dates, oldest first', async () => {
+    const [d1, d2] = [daysAgoStr(2), daysAgoStr(1)];
+    // Written newest-first on purpose: output order must come from the dates.
+    writeHistoryFile(d2, [{
+      code: 'A#1', name: 'A', rating: 1050.26, rank: 1,
+    }]);
+    writeHistoryFile(d1, [{
+      code: 'A#1', name: 'A', rating: 1000, rank: 2,
+    }]);
+
+    await writeRatingHistory(dataDir, historyDir);
+
+    expect(readRatingHistory()).toEqual({
+      dates: [d1, d2],
+      players: { 'A#1': { rating: [1000, 1050.3], rank: [2, 1] } },
+    });
+  });
+
+  it('fills days a player was missing with null', async () => {
+    const [d1, d2] = [daysAgoStr(2), daysAgoStr(1)];
+    writeHistoryFile(d1, [{
+      code: 'OLD#1', name: 'Old', rating: 900, rank: 1,
+    }]);
+    writeHistoryFile(d2, [{
+      code: 'NEW#1', name: 'New', rating: 1200, rank: 1,
+    }]);
+
+    await writeRatingHistory(dataDir, historyDir);
+
+    const { players } = readRatingHistory();
+    expect(players['OLD#1'].rating).toEqual([900, null]);
+    expect(players['NEW#1'].rating).toEqual([null, 1200]);
+  });
+
+  it('uses null rank for older snapshots that never recorded one', async () => {
+    writeHistoryFile(daysAgoStr(1), [{ code: 'A#1', name: 'A', rating: 1000 }]);
+
+    await writeRatingHistory(dataDir, historyDir);
+
+    expect(readRatingHistory().players['A#1'].rank).toEqual([null]);
   });
 });

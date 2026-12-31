@@ -229,6 +229,48 @@ export async function writeWeeklyMovers(dataDir: string, historyDir: string) {
   console.log(`Wrote weekly movers (comparing against ${comparisonFile}).`);
 }
 
+export interface RatingHistory {
+  // One entry per daily snapshot, oldest first.
+  dates: string[];
+  // Arrays line up with `dates`; null where the player had no snapshot entry
+  // that day (not tracked yet, or no ranked profile).
+  players: Record<string, { rating: (number | null)[]; rank: (number | null)[] }>;
+}
+
+// Folds every retained daily snapshot into one file, so the frontend can
+// chart any player's last ~month with a single fetch instead of one request
+// per day. Cheap to rebuild each run: at most HISTORY_RETENTION_DAYS small files.
+export async function writeRatingHistory(dataDir: string, historyDir: string) {
+  const files = (await fs.readdir(historyDir))
+    .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f))
+    .sort();
+
+  const dates = files.map((f) => f.slice(0, 10));
+  const players: RatingHistory['players'] = {};
+
+  const snapshots: HistorySnapshotEntry[][] = await Promise.all(
+    files.map((f) => fs.readFile(path.join(historyDir, f), 'utf-8').then(JSON.parse)),
+  );
+  snapshots.forEach((entries, dayIndex) => {
+    entries.forEach((entry) => {
+      if (!players[entry.code]) {
+        players[entry.code] = {
+          rating: Array(dates.length).fill(null),
+          rank: Array(dates.length).fill(null),
+        };
+      }
+      // One decimal is plenty for a chart and keeps the file small.
+      players[entry.code].rating[dayIndex] = Math.round(entry.rating * 10) / 10;
+      // Snapshots from before rank was recorded have no `rank` field.
+      players[entry.code].rank[dayIndex] = entry.rank ?? null;
+    });
+  });
+
+  const history: RatingHistory = { dates, players };
+  await fs.writeFile(path.join(dataDir, 'rating-history.json'), JSON.stringify(history));
+  console.log(`Wrote rating history (${dates.length} days, ${Object.keys(players).length} players).`);
+}
+
 export async function main() {
   try {
     console.log('Starting player fetch.');
@@ -253,6 +295,7 @@ export async function main() {
     const historyDir = path.join(dataDir, 'history');
     await recordHistorySnapshot(historyDir, toSnapshot(players));
     await writeWeeklyMovers(dataDir, historyDir);
+    await writeRatingHistory(dataDir, historyDir);
   } catch (error) {
     console.error('Fatal error in main:', error);
     process.exitCode = 1;

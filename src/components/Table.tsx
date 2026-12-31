@@ -25,7 +25,7 @@ export function Table({ players }: Props) {
         {players.length > 0
         && (
         <tbody>
-          {players.map((p: Player) => <Row key={p.displayName} player={p} />)}
+          {players.map((p: Player) => <Row key={p.connectCode.code} player={p} />)}
         </tbody>
         )}
       </table>

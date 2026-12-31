@@ -14,6 +14,7 @@ Fork of [Grantismo/CoSlippiLeaderboard](https://github.com/Grantismo/CoSlippiLea
 - **Search** — filter the leaderboard by connect code or player name
 - **Weekly movers** — biggest rating gainers and fallers over the past week, computed from the daily history snapshots `cron/` writes
 - **Rank/rating change indicators** — per-row arrows and +/- deltas comparing each player against the start of today (the same daily history snapshots), so a change stays visible all day instead of flickering for one ~8-minute cron cycle
+- **Rating history** — a "History" toggle on each ranked player opens a chart of their rating over the last ~35 days (from the daily snapshots, which cron folds into one `rating-history.json`), plus their live rating
 - **Rating-settling flag** — players ranked on fewer than 10 counted sets show a "Rating still settling (N sets)" note, since their rating is still volatile
 - **Tag requests** — add/remove requests via an on-site form (see below) or a GitHub Issue, no account required either way
 - **Graceful failure handling** — an error boundary keeps a bad player record or a Slippi API hiccup from taking down the whole page

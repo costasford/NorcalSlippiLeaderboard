@@ -14,6 +14,7 @@ Fork of [Grantismo/CoSlippiLeaderboard](https://github.com/Grantismo/CoSlippiLea
 - **Search** — filter the leaderboard by connect code or player name
 - **Weekly movers** — biggest rating gainers and fallers over the past week, computed from the daily history snapshots `cron/` writes
 - **Rank/rating change indicators** — per-row arrows and +/- deltas comparing each player against the start of today (the same daily history snapshots), so a change stays visible all day instead of flickering for one ~8-minute cron cycle
+- **Rating-settling flag** — players ranked on fewer than 10 counted sets show a "Rating still settling (N sets)" note, since their rating is still volatile
 - **Tag requests** — add/remove requests via an on-site form (see below) or a GitHub Issue, no account required either way
 - **Graceful failure handling** — an error boundary keeps a bad player record or a Slippi API hiccup from taking down the whole page
 
@@ -96,6 +97,8 @@ If `APPROVAL_SECRET` and `PUBLIC_BASE_URL` are both set, every Discord message g
 - **Reject** — verifies the token but makes no change; just a dead-end confirmation page.
 
 Clicking Approve twice (or clicking it after someone already hand-edited `roster.json` to the same effect) is a safe no-op — applying the same add/remove twice doesn't double up or error. Leave `APPROVAL_SECRET`/`PUBLIC_BASE_URL` unset to disable the buttons entirely; requests still post to Discord, and approving one goes back to editing `roster.json` by hand.
+
+Optionally, set `DISCORD_ANNOUNCE_CHANNEL_ID` to a public channel to post a follow-up message there whenever a request is actually approved (e.g. "CRSH#514 was added to the Melee leaderboard."), so roster changes have visibility beyond the mod-only channel. No-op approvals and rejects don't announce; leave it unset to keep approvals mod-only.
 
 ## Settings
 

@@ -7,16 +7,13 @@ jest.mock('../routes/home/HomePage', () => ({
 }));
 
 describe('App', () => {
-  it('renders HomePage at the root hash route with no basename mismatch warning', () => {
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    window.location.hash = '#/';
+  it.each(['', '#/', '#/some/old/path'])('renders HomePage for URL hash "%s"', (hash) => {
+    // Old links used a hash route (`.../#/`); with no router, any hash
+    // should still land on the leaderboard rather than a blank page.
+    window.location.hash = hash;
 
     render(<App />);
 
     expect(screen.getByText('HomePage rendered')).toBeInTheDocument();
-    expect(warnSpy).not.toHaveBeenCalledWith(
-      expect.stringContaining('does not begin with the basename'),
-    );
-    warnSpy.mockRestore();
   });
 });

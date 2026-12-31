@@ -10,8 +10,23 @@ const WINDOW_MS = 10 * 60 * 1000;
 const MAX_REQUESTS_PER_WINDOW = 5;
 const APPROVAL_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-function setCorsHeaders(res, allowedOrigin) {
-  res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+// The sites allowed to call this API from a browser. Access-Control-Allow-
+// Origin can only name one origin, so the request's Origin is echoed back
+// when it's on the list (and Vary: Origin keeps caches from serving one
+// site's answer to another). Other origins get no header, so browsers block
+// them; non-browser clients never send Origin and don't need it.
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://costasford.github.io',
+  'https://costasford.com',
+  'https://nsl.costasford.com',
+];
+
+function setCorsHeaders(req, res, allowedOrigins) {
+  const { origin } = req.headers;
+  if (origin && allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 }
@@ -312,7 +327,7 @@ function createServer({
   botToken,
   channelId,
   announceChannelId = null,
-  allowedOrigin = 'https://costasford.github.io',
+  allowedOrigins = DEFAULT_ALLOWED_ORIGINS,
   fetchImpl = fetch,
   // Injectable so tests don't hit Slippi's real API.
   lookupPlayer = (connectCode) => lookupSlippiPlayer(fetchImpl, connectCode),
@@ -511,7 +526,7 @@ function createServer({
   };
 
   return http.createServer(async (req, res) => {
-    setCorsHeaders(res, allowedOrigin);
+    setCorsHeaders(req, res, allowedOrigins);
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -585,7 +600,10 @@ if (require.main === module) {
     botToken,
     channelId,
     announceChannelId: process.env.DISCORD_ANNOUNCE_CHANNEL_ID || null,
-    allowedOrigin: process.env.ALLOWED_ORIGIN || 'https://costasford.github.io',
+    // Comma-separated, e.g. "https://costasford.com,https://nsl.costasford.com".
+    allowedOrigins: process.env.ALLOWED_ORIGINS
+      ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+      : DEFAULT_ALLOWED_ORIGINS,
     approvalSecret: process.env.APPROVAL_SECRET || null,
     publicBaseUrl: process.env.PUBLIC_BASE_URL || null,
     rosterPath: path.join(dataDir, 'roster.json'),

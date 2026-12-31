@@ -80,11 +80,32 @@ describe('CONNECT_CODE_RE', () => {
 });
 
 describe('OPTIONS preflight', () => {
-  it('responds 204 with CORS headers', async () => {
-    const res = await fetch(`${baseUrl}/tag-request`, { method: 'OPTIONS' });
+  const preflight = (origin) => fetch(`${baseUrl}/tag-request`, {
+    method: 'OPTIONS', headers: origin ? { Origin: origin } : {},
+  });
+
+  it.each([
+    'https://costasford.github.io',
+    'https://costasford.com',
+    'https://nsl.costasford.com',
+  ])('allows %s and echoes it back', async (origin) => {
+    const res = await preflight(origin);
     expect(res.status).toBe(204);
-    expect(res.headers.get('access-control-allow-origin')).toBe('https://costasford.github.io');
+    expect(res.headers.get('access-control-allow-origin')).toBe(origin);
     expect(res.headers.get('access-control-allow-methods')).toContain('POST');
+    expect(res.headers.get('vary')).toBe('Origin');
+  });
+
+  it('sends no allow-origin header for a site that is not on the list', async () => {
+    const res = await preflight('https://evil.example');
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('honors a custom allowed-origins list', async () => {
+    await stopServer();
+    await startServer({ allowedOrigins: ['https://only.test'] });
+    expect((await preflight('https://only.test')).headers.get('access-control-allow-origin')).toBe('https://only.test');
+    expect((await preflight('https://costasford.com')).headers.get('access-control-allow-origin')).toBeNull();
   });
 });
 

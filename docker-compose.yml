@@ -17,7 +17,9 @@ services:
       - DISCORD_CHANNEL_ID=${DISCORD_CHANNEL_ID}
       - DISCORD_ANNOUNCE_CHANNEL_ID=${DISCORD_ANNOUNCE_CHANNEL_ID}
       - DISCORD_ALERT_CHANNEL_ID=${DISCORD_ALERT_CHANNEL_ID}
-      - ALLOWED_ORIGIN=https://costasford.github.io
+      # Sites allowed to call the API from a browser: the old github.io
+      # address plus costasford.com and the leaderboard's own subdomain.
+      - ALLOWED_ORIGINS=https://costasford.github.io,https://costasford.com,https://nsl.costasford.com
       - APPROVAL_SECRET=${APPROVAL_SECRET}
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL}
     volumes:

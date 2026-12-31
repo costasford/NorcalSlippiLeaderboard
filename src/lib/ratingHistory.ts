@@ -47,7 +47,12 @@ export function ratingSeries(
   if (entry) {
     history.dates.forEach((date, i) => {
       const rating = entry.rating[i];
-      if (rating !== null) points.push({ label: date, rating });
+      // A null rank means the player had no counted sets yet that day, so
+      // the "rating" is Slippi's starting placeholder (1100), not a real
+      // one - plotting it would show a huge fake jump when they start
+      // playing. (Snapshots from before rank was recorded are also null,
+      // but those are older than the ~35-day retention window by now.)
+      if (rating !== null && entry.rank[i] !== null) points.push({ label: date, rating });
     });
   }
   points.push({ label: 'now', rating: currentRating });

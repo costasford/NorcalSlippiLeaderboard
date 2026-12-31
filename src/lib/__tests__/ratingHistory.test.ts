@@ -20,6 +20,17 @@ describe('ratingSeries', () => {
     ]);
   });
 
+  it('skips days when the player had no rank yet (placeholder rating)', () => {
+    const unrankedFirst: RatingHistory = {
+      dates: ['2026-12-29', '2026-12-30', '2026-12-31'],
+      players: { 'B#2': { rating: [1100, 1100, 1650], rank: [null, null, 40] } },
+    };
+    expect(ratingSeries(unrankedFirst, 'B#2', 1700)).toEqual([
+      { label: '2026-12-31', rating: 1650 },
+      { label: 'now', rating: 1700 },
+    ]);
+  });
+
   it('returns just the live rating for a player with no history yet', () => {
     expect(ratingSeries(history, 'NEW#1', 900)).toEqual([{ label: 'now', rating: 900 }]);
   });

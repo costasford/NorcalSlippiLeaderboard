@@ -6,28 +6,24 @@ module.exports = {
   // matters for how the link previews when shared (e.g. in Discord).
   description: "Live leaderboard of NorCal Melee players' Slippi ranked stats - ratings, ranks, and character usage, updated every 8 minutes.",
 
-  // use cname option to add CNAME file to webpack build
-  // CNAME file allows to use custom domain names with gh-pages, example:
-  // cname: 'omatsuri.app'
-  cname: null,
+  // Custom domain. The production build writes it to a CNAME file in dist/,
+  // which `npm run deploy` publishes with the site - GitHub Pages reads that
+  // file to serve the site here. (The gh-pages branch is replaced on every
+  // deploy, so the file has to come from the build, not be added by hand.)
+  cname: 'nsl.costasford.com',
 
-  // Full URL used as webpack's output.publicPath so built asset URLs
-  // resolve correctly at username.github.io/repoPath. Not used for
-  // react-router (HashRouter needs no basename here - see App.tsx).
-  // Leave as null for deployments with custom domains.
-  repoPath: 'https://costasford.github.io/NorcalSlippiLeaderboard/',
+  // Full site URL: webpack's output.publicPath (where built assets load
+  // from) and the Open Graph og:url/og:image base for link previews.
+  repoPath: 'https://nsl.costasford.com/',
 
   // Leaderboard data is fetched at runtime from a small cron job that
   // writes JSON here every 8 minutes, rather than baked into the build.
-  //
-  // Dash-separated hostname on purpose: Xfinity's network security filter
-  // blocklists the dotted 68.183.26.83.sslip.io name (same server, same IP),
-  // so anyone on an Xfinity network got a blank leaderboard. Caddy serves
-  // both names; this one isn't on the list.
-  dataBaseUrl: 'https://68-183-26-83.sslip.io/leaderboard',
+  // api.costasford.com is the droplet's long-term name (the older sslip.io
+  // names still work, but Xfinity's network filter blocklisted one of them).
+  dataBaseUrl: 'https://api.costasford.com/leaderboard',
 
   // Tag add/remove requests POST here - a small self-hosted service that
   // forwards them to a private Discord channel, so visitors don't need a
   // GitHub account to ask for a tag change (see tag-request-api/).
-  tagRequestUrl: 'https://68-183-26-83.sslip.io/tag-request',
+  tagRequestUrl: 'https://api.costasford.com/tag-request',
 };

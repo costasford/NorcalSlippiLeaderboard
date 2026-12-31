@@ -74,7 +74,7 @@ module.exports = (env = {}) => ({
       // this app actually talks to - `slp-rank.herokuapp.com` above was a
       // leftover from before this project's current architecture and was
       // never actually reachable from here.
-      'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: http://127.0.0.1:* http://localhost:* https://68-183-26-83.sslip.io; img-src 'self' data:; font-src 'self' data:"
+      'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: http://127.0.0.1:* http://localhost:* https://api.costasford.com; img-src 'self' data:; font-src 'self' data:"
     },
     allowedHosts: ['localhost', '.localhost', '127.0.0.1']
   },

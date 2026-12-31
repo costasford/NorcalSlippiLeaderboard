@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/costasford/NorcalSlippiLeaderboard/actions/workflows/ci.yml/badge.svg)](https://github.com/costasford/NorcalSlippiLeaderboard/actions/workflows/ci.yml)
 
-Code powering https://costasford.github.io/NorcalSlippiLeaderboard/#/
+Code powering https://nsl.costasford.com
 
 A live leaderboard of NorCal Melee players' Slippi ranked stats, sorted by rating.
 
@@ -113,7 +113,7 @@ Set `DISCORD_ALERT_CHANNEL_ID` to a staff-only channel and `tag-request-api` che
 - **title** — base application title
 - **description** — used for the meta description and Open Graph/Twitter card tags, so shared links (e.g. in Discord) show a proper preview
 - **cname** — adds a CNAME file for a custom domain with gh-pages (leave `null` for a plain `username.github.io/repo` deployment)
-- **repoPath** — full URL used as webpack's asset base path for `username.github.io/repoPath` deployments (the site is a single page with no router - see [`App.tsx`](./src/components/App.tsx))
+- **repoPath** — the full site URL (e.g. `https://nsl.costasford.com/`), used as webpack's asset base path and for the Open Graph link-preview tags (the site is a single page with no router - see [`App.tsx`](./src/components/App.tsx))
 - **dataBaseUrl** — base URL the frontend fetches leaderboard JSON from at runtime (see above)
 - **tagRequestUrl** — URL the tag request form POSTs to (see [`tag-request-api/`](./tag-request-api))
 

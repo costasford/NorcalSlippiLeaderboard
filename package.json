@@ -25,7 +25,7 @@
   "bugs": {
     "url": "https://github.com/rtivital/react-pages-boilerplate/issues"
   },
-  "homepage": "https://costasford.github.io/NorcalSlippiLeaderboard/",
+  "homepage": "https://nsl.costasford.com/",
   "dependencies": {
     "css-loader": "^6.7.3",
     "dayjs": "^1.11.7",

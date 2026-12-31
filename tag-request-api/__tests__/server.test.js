@@ -10,7 +10,7 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const {
-  createServer, createStalenessWatchdog, formatAge,
+  createServer, createStalenessWatchdog, formatAge, lookupSlippiPlayer, describeSlippiPlayer,
   sanitizeForDiscord, CONNECT_CODE_RE, signApprovalToken, verifyApprovalToken,
 } = require('../server');
 
@@ -23,13 +23,18 @@ const PUBLIC_BASE_URL = 'https://tag-request.test';
 let server;
 let baseUrl;
 let fetchImpl;
+let lookupPlayer;
 let rosterPath;
 
 const startServer = (extraOpts = {}) => new Promise((resolve) => {
-  fetchImpl = jest.fn().mockResolvedValue({ ok: true, status: 204 });
+  // json() returns an empty list so the "find the request message" step
+  // after an approve/reject finds nothing and skips its edit by default.
+  fetchImpl = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] });
+  // Stands in for the real Slippi API: null = "lookup failed".
+  lookupPlayer = jest.fn().mockResolvedValue(null);
   rosterPath = path.join(os.tmpdir(), `roster-test-${Date.now()}-${Math.random()}.json`);
   server = createServer({
-    botToken: BOT_TOKEN, channelId: CHANNEL_ID, fetchImpl, rosterPath, ...extraOpts,
+    botToken: BOT_TOKEN, channelId: CHANNEL_ID, fetchImpl, lookupPlayer, rosterPath, ...extraOpts,
   });
   server.listen(0, () => {
     baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -278,12 +283,16 @@ describe('leaderboard announcement on approval', () => {
     return `${baseUrl}/tag-request/approve?token=${encodeURIComponent(token)}`;
   };
 
+  // Every click now also lists/edits the request message, so these look
+  // specifically for calls to the announce channel.
+  const ANNOUNCE_URL = `https://discord.com/api/v10/channels/${ANNOUNCE_CHANNEL_ID}/messages`;
+  const announceCalls = () => fetchImpl.mock.calls.filter(([url]) => url === ANNOUNCE_URL);
+
   it('posts an announcement to the announce channel when a code is newly added', async () => {
     await fetch(approveLinkFor('add', 'NEW#1'));
 
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    const [calledUrl, options] = fetchImpl.mock.calls[0];
-    expect(calledUrl).toBe(`https://discord.com/api/v10/channels/${ANNOUNCE_CHANNEL_ID}/messages`);
+    expect(announceCalls()).toHaveLength(1);
+    const [, options] = announceCalls()[0];
     expect(options.headers.authorization).toBe(`Bot ${BOT_TOKEN}`);
     const payload = JSON.parse(options.body);
     expect(payload.content).toContain('NEW#1');
@@ -295,7 +304,7 @@ describe('leaderboard announcement on approval', () => {
     await fetch(url);
     fetchImpl.mockClear();
     await fetch(url);
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(announceCalls()).toHaveLength(0);
   });
 
   it('does not announce on reject', async () => {
@@ -303,14 +312,14 @@ describe('leaderboard announcement on approval', () => {
       action: 'add', code: 'SKIP#1', exp: Date.now() + 1000,
     });
     await fetch(`${baseUrl}/tag-request/reject?token=${encodeURIComponent(token)}`);
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(announceCalls()).toHaveLength(0);
   });
 
   it('does not announce when announceChannelId is not configured', async () => {
     await stopServer();
     await startServer({ approvalSecret: APPROVAL_SECRET, publicBaseUrl: PUBLIC_BASE_URL });
     await fetch(approveLinkFor('add', 'NEW#2'));
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(announceCalls()).toHaveLength(0);
   });
 
   it('still returns 200 to the user if the announcement post fails', async () => {
@@ -464,5 +473,178 @@ describe('createStalenessWatchdog', () => {
     await expect(watchdog.check()).rejects.toThrow('Discord responded 500');
     await watchdog.check();
     expect(notify).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('describeSlippiPlayer', () => {
+  const ranked = {
+    found: true, displayName: 'Moj', rating: 2566.4, wins: 310, losses: 33, topCharacter: 'CAPTAIN_FALCON',
+  };
+
+  it('summarizes a ranked player with a profile link', () => {
+    expect(describeSlippiPlayer('MOJ#383', ranked)).toBe(
+      'Slippi: **Moj** · 2566 rating · 310W / 33L · mostly Captain Falcon · <https://slippi.gg/user/moj-383>',
+    );
+  });
+
+  it('says when a player has no ranked sets this season', () => {
+    expect(describeSlippiPlayer('NEW#1', {
+      ...ranked, rating: null, wins: 0, losses: 0, topCharacter: null,
+    })).toBe('Slippi: **Moj** · no ranked sets this season · <https://slippi.gg/user/new-1>');
+  });
+
+  it('warns when no Slippi account exists for the code', () => {
+    expect(describeSlippiPlayer('ZZZ#1', { found: false })).toMatch(/No Slippi account found/);
+  });
+
+  it('says the lookup failed rather than guessing', () => {
+    expect(describeSlippiPlayer('ZZZ#1', null)).toMatch(/lookup failed/);
+  });
+
+  it('neutralizes markdown and mentions in the Slippi display name', () => {
+    const line = describeSlippiPlayer('X#1', { ...ranked, displayName: '**@everyone**' });
+    expect(line).toContain('Slippi: **\\*\\*@​everyone\\*\\***');
+    expect(line).not.toContain('@everyone');
+  });
+});
+
+describe('lookupSlippiPlayer', () => {
+  const respond = (body, ok = true) => jest.fn().mockResolvedValue({ ok, json: async () => body });
+
+  it('reports a code with no Slippi account as not found', async () => {
+    expect(await lookupSlippiPlayer(respond({ data: { getUser: null } }), 'ZZZ#1')).toEqual({ found: false });
+  });
+
+  it('summarizes a found player, picking their most-played character', async () => {
+    const fetchStub = respond({
+      data: {
+        getUser: {
+          displayName: 'Moj',
+          rankedNetplayProfile: {
+            ratingOrdinal: 2566, wins: 10, losses: 2,
+            characters: [{ character: 'FALCO', gameCount: 3 }, { character: 'FOX', gameCount: 40 }],
+          },
+        },
+      },
+    });
+    expect(await lookupSlippiPlayer(fetchStub, 'MOJ#383')).toEqual({
+      found: true, displayName: 'Moj', rating: 2566, wins: 10, losses: 2, topCharacter: 'FOX',
+    });
+    const [url, options] = fetchStub.mock.calls[0];
+    expect(url).toBe('https://internal.slippi.gg/graphql');
+    expect(JSON.parse(options.body).variables).toEqual({ cc: 'MOJ#383', uid: 'MOJ#383' });
+  });
+
+  it('returns null (lookup failed) on an HTTP error or a network failure', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await lookupSlippiPlayer(respond({}, false), 'A#1')).toBeNull();
+    expect(await lookupSlippiPlayer(jest.fn().mockRejectedValue(new Error('timeout')), 'A#1')).toBeNull();
+    console.error.mockRestore();
+  });
+});
+
+describe('POST /tag-request Slippi and roster context', () => {
+  const postedContent = () => JSON.parse(fetchImpl.mock.calls[0][1].body).content;
+
+  it('includes the Slippi summary in the Discord message', async () => {
+    lookupPlayer.mockResolvedValue({
+      found: true, displayName: 'Moj', rating: 2566, wins: 1, losses: 0, topCharacter: 'FOX',
+    });
+    await postTagRequest({ action: 'add', connectCode: 'moj#383' });
+    expect(lookupPlayer).toHaveBeenCalledWith('MOJ#383');
+    expect(postedContent()).toContain('Slippi: **Moj** · 2566 rating · 1W / 0L · mostly Fox');
+  });
+
+  it('notes when an add request is already on the leaderboard', async () => {
+    await fs.writeFile(rosterPath, JSON.stringify({ connectCodes: ['ABCD#123'] }));
+    await postTagRequest({ action: 'add', connectCode: 'ABCD#123' });
+    expect(postedContent()).toContain('Already on the leaderboard');
+  });
+
+  it('notes when a remove request is not on the leaderboard', async () => {
+    await postTagRequest({ action: 'remove', connectCode: 'ABCD#123' });
+    expect(postedContent()).toContain('Not on the leaderboard');
+  });
+
+  it('adds no roster note in the normal case', async () => {
+    await postTagRequest({ action: 'add', connectCode: 'ABCD#123' });
+    expect(postedContent()).not.toMatch(/on the leaderboard/);
+  });
+});
+
+describe('marking the request message as handled', () => {
+  const MESSAGES_URL = `https://discord.com/api/v10/channels/${CHANNEL_ID}/messages`;
+
+  beforeEach(async () => {
+    await stopServer();
+    await startServer({ approvalSecret: APPROVAL_SECRET, publicBaseUrl: PUBLIC_BASE_URL });
+  });
+
+  // A channel message whose buttons carry `token`, like the ones the
+  // server posts, plus fetch responses for listing and editing.
+  const serveChannel = (token, content = '**Add tag request**\nConnect code: `NEW#1`') => {
+    const link = (path) => `${PUBLIC_BASE_URL}/tag-request/${path}?token=${encodeURIComponent(token)}`;
+    const messages = [
+      { id: '111', content: 'some other request', components: [] },
+      {
+        id: '222',
+        content,
+        components: [{ type: 1, components: [{ url: link('approve') }, { url: link('reject') }] }],
+      },
+    ];
+    fetchImpl.mockImplementation(async (url) => (url === `${MESSAGES_URL}?limit=100`
+      ? { ok: true, json: async () => messages }
+      : { ok: true, status: 200, json: async () => ({}) }));
+  };
+  const edits = () => fetchImpl.mock.calls.filter(([, options]) => options && options.method === 'PATCH');
+  const tokenFor = (action, code) => signApprovalToken(APPROVAL_SECRET, {
+    action, code, exp: Date.now() + 60000,
+  });
+
+  it('marks the matching message approved and removes its buttons', async () => {
+    const token = tokenFor('add', 'NEW#1');
+    serveChannel(token);
+
+    await fetch(`${baseUrl}/tag-request/approve?token=${encodeURIComponent(token)}`);
+
+    expect(edits()).toHaveLength(1);
+    const [url, options] = edits()[0];
+    expect(url).toBe(`${MESSAGES_URL}/222`);
+    const body = JSON.parse(options.body);
+    expect(body.components).toEqual([]);
+    expect(body.content).toMatch(/^\*\*Add tag request\*\*\nConnect code: `NEW#1`\n\n\*\*Status:\*\* ✅ Approved <t:\d+:f> - added to the leaderboard\.$/);
+  });
+
+  it('marks it rejected on reject', async () => {
+    const token = tokenFor('add', 'NEW#1');
+    serveChannel(token);
+
+    await fetch(`${baseUrl}/tag-request/reject?token=${encodeURIComponent(token)}`);
+
+    expect(JSON.parse(edits()[0][1].body).content).toMatch(/❌ Rejected <t:\d+:f> - no changes made\.$/);
+  });
+
+  it('replaces an earlier status instead of stacking a second one', async () => {
+    const token = tokenFor('add', 'NEW#1');
+    serveChannel(token, '**Add tag request**\n\n**Status:** ❌ Rejected <t:1:f> - no changes made.');
+
+    await fetch(`${baseUrl}/tag-request/approve?token=${encodeURIComponent(token)}`);
+
+    const { content } = JSON.parse(edits()[0][1].body);
+    expect(content.match(/\*\*Status:\*\*/g)).toHaveLength(1);
+    expect(content).toContain('✅ Approved');
+  });
+
+  it('skips the edit, but still approves, when the message is not found', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    serveChannel(tokenFor('add', 'OTHER#1'));
+
+    const res = await fetch(`${baseUrl}/tag-request/approve?token=${encodeURIComponent(tokenFor('add', 'NEW#1'))}`);
+
+    expect(res.status).toBe(200);
+    expect(edits()).toHaveLength(0);
+    const roster = JSON.parse(await fs.readFile(rosterPath, 'utf-8'));
+    expect(roster.connectCodes).toContain('NEW#1');
+    console.warn.mockRestore();
   });
 });

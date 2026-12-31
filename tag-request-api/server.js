@@ -85,6 +85,96 @@ async function postDiscordMessage({
   }
 }
 
+// --- Slippi lookup, to give mods context on each request ---
+
+const SLIPPI_GRAPHQL_URL = 'https://internal.slippi.gg/graphql';
+// The request still posts if Slippi is slow; it just says the lookup failed.
+const SLIPPI_LOOKUP_TIMEOUT_MS = 5000;
+// A trimmed version of the query cron/slippi.ts uses: only what the
+// message needs. Slippi returns getUser: null for a code with no account.
+const SLIPPI_QUERY = `query UserProfilePageQuery($cc: String, $uid: String) {
+  getUser(connectCode: $cc, fbUid: $uid) {
+    displayName
+    rankedNetplayProfile { ratingOrdinal wins losses characters { character gameCount } }
+  }
+}`;
+
+/**
+ * Returns { found: false } when Slippi has no account for the code, a
+ * player summary when it does, or null when the lookup itself failed
+ * (timeout, network, unexpected response) - so the message can tell
+ * "this code doesn't exist" apart from "we couldn't check".
+ */
+async function lookupSlippiPlayer(fetchImpl, connectCode) {
+  try {
+    const res = await fetchImpl(SLIPPI_GRAPHQL_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        operationName: 'UserProfilePageQuery',
+        query: SLIPPI_QUERY,
+        variables: { cc: connectCode, uid: connectCode },
+      }),
+      signal: AbortSignal.timeout(SLIPPI_LOOKUP_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json || !json.data) return null;
+    const user = json.data.getUser;
+    if (!user) return { found: false };
+
+    const profile = user.rankedNetplayProfile;
+    const topCharacter = ((profile && profile.characters) || [])
+      .reduce((best, c) => (!best || c.gameCount > best.gameCount ? c : best), null);
+    return {
+      found: true,
+      displayName: user.displayName,
+      rating: profile ? profile.ratingOrdinal : null,
+      wins: (profile && profile.wins) || 0,
+      losses: (profile && profile.losses) || 0,
+      topCharacter: topCharacter ? topCharacter.character : null,
+    };
+  } catch (error) {
+    console.error('Slippi lookup failed:', error.message);
+    return null;
+  }
+}
+
+// Slippi display names are user-chosen, so neutralize Discord markdown
+// (and mentions, via sanitizeForDiscord) before putting one in bold.
+const escapeMarkdown = (value) => value.replace(/[\\*_`~|>]/g, '\\$&');
+
+// 'CAPTAIN_FALCON' -> 'Captain Falcon'
+const formatCharacter = (character) => character.toLowerCase().split('_')
+  .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+  .join(' ');
+
+const slippiProfileUrl = (connectCode) => {
+  const [tag, number] = connectCode.split('#');
+  return `https://slippi.gg/user/${tag.toLowerCase()}-${number}`;
+};
+
+function describeSlippiPlayer(connectCode, player) {
+  if (player === null) return 'Slippi: lookup failed - check the code by hand.';
+  if (!player.found) {
+    return '⚠️ **No Slippi account found for this connect code** - double-check it before approving.';
+  }
+  const parts = [`Slippi: **${sanitizeForDiscord(escapeMarkdown(player.displayName))}**`];
+  if (player.rating === null || player.wins + player.losses === 0) {
+    parts.push('no ranked sets this season');
+  } else {
+    parts.push(`${Math.round(player.rating)} rating`, `${player.wins}W / ${player.losses}L`);
+    if (player.topCharacter) parts.push(`mostly ${formatCharacter(player.topCharacter)}`);
+  }
+  // Angle brackets stop Discord from unfurling a big link preview.
+  parts.push(`<${slippiProfileUrl(connectCode)}>`);
+  return parts.join(' · ');
+}
+
+// Marks where the status line starts, so a second click (e.g. Reject after
+// Approve, from a saved link) replaces the old status instead of stacking.
+const STATUS_MARKER = '\n\n**Status:**';
+
 // The cron job writes timestamp.json after every successful run (~11 min
 // apart). An hour without one means several runs in a row failed or the
 // job is down - long enough not to alert on one Slippi API hiccup.
@@ -224,6 +314,8 @@ function createServer({
   announceChannelId = null,
   allowedOrigin = 'https://costasford.github.io',
   fetchImpl = fetch,
+  // Injectable so tests don't hit Slippi's real API.
+  lookupPlayer = (connectCode) => lookupSlippiPlayer(fetchImpl, connectCode),
   requestLog = new Map(),
   approvalSecret = null,
   publicBaseUrl = null,
@@ -289,12 +381,23 @@ function createServer({
       return;
     }
 
+    // Both run in parallel; neither can fail the request (lookupPlayer
+    // returns null on error, readRoster falls back to an empty roster).
+    const [player, roster] = await Promise.all([
+      lookupPlayer(connectCode),
+      readRoster(rosterPath),
+    ]);
+    const onRoster = (roster.connectCodes || []).includes(connectCode);
+
     const lines = [
       `**${action === 'add' ? 'Add' : 'Remove'} tag request**`,
       `Connect code: \`${connectCode}\``,
     ];
     if (displayName) lines.push(`Name: ${displayName}`);
     if (context) lines.push(`Context: ${context}`);
+    lines.push(describeSlippiPlayer(connectCode, player));
+    if (action === 'add' && onRoster) lines.push('ℹ️ Already on the leaderboard - approving changes nothing.');
+    if (action === 'remove' && !onRoster) lines.push('ℹ️ Not on the leaderboard - nothing to remove.');
 
     try {
       await postDiscordMessage({
@@ -333,6 +436,45 @@ function createServer({
     }
   };
 
+  // Best-effort, like announcements: edits the original request message to
+  // show how it was handled and removes its buttons. Link buttons don't say
+  // which message they came from, so it finds the message by matching the
+  // signed token in its button URLs against recent channel messages.
+  const markRequestHandled = async (token, status) => {
+    try {
+      const listRes = await fetchImpl(`${discordMessagesUrl(channelId)}?limit=100`, {
+        headers: { authorization: `Bot ${botToken}` },
+      });
+      if (!listRes.ok) throw new Error(`Discord responded ${listRes.status}`);
+      const messages = await listRes.json();
+
+      const linksToToken = (message) => (message.components || []).some(
+        (row) => (row.components || []).some((button) => {
+          try {
+            return new URL(button.url).searchParams.get('token') === token;
+          } catch (error) {
+            return false;
+          }
+        }),
+      );
+      const message = Array.isArray(messages) ? messages.find(linksToToken) : null;
+      if (!message) {
+        console.warn('Request message not found in the last 100 - skipping status edit.');
+        return;
+      }
+
+      const original = message.content.split(STATUS_MARKER)[0];
+      const editRes = await fetchImpl(`${discordMessagesUrl(channelId)}/${message.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bot ${botToken}` },
+        body: JSON.stringify({ content: `${original}${STATUS_MARKER} ${status}`, components: [] }),
+      });
+      if (!editRes.ok) throw new Error(`Discord responded ${editRes.status}`);
+    } catch (error) {
+      console.error('Failed to mark tag request as handled:', error);
+    }
+  };
+
   const handleApprovalLink = async (req, res, { apply }) => {
     if (!approvalSecret) {
       sendHtml(res, 500, 'Not configured', 'Approval links are not enabled on this server.');
@@ -340,13 +482,18 @@ function createServer({
     }
 
     const { searchParams } = new URL(req.url, 'http://localhost');
-    const payload = verifyApprovalToken(approvalSecret, searchParams.get('token'));
+    const token = searchParams.get('token');
+    const payload = verifyApprovalToken(approvalSecret, token);
     if (!payload) {
       sendHtml(res, 400, 'Link expired or invalid', 'This approval link is no longer valid.');
       return;
     }
 
+    // Discord renders <t:unix:f> in each viewer's own timezone.
+    const when = `<t:${Math.floor(Date.now() / 1000)}:f>`;
+
     if (!apply) {
+      await markRequestHandled(token, `❌ Rejected ${when} - no changes made.`);
       sendHtml(res, 200, 'Rejected', `No changes made for \`${payload.code}\`.`);
       return;
     }
@@ -354,6 +501,9 @@ function createServer({
     const changed = await applyApproval(rosterPath, payload);
     if (changed) await announceApproval(payload);
     const verb = payload.action === 'add' ? 'added to' : 'removed from';
+    await markRequestHandled(token, changed
+      ? `✅ Approved ${when} - ${verb} the leaderboard.`
+      : `✅ Approved ${when} - no change needed (already ${payload.action === 'add' ? 'on' : 'off'} the roster).`);
     const detail = changed
       ? `\`${payload.code}\` will be ${verb} the leaderboard within 8 minutes.`
       : `\`${payload.code}\` was already ${payload.action === 'add' ? 'on' : 'off'} the roster - no change needed.`;
@@ -409,6 +559,8 @@ module.exports = {
   createServer,
   createStalenessWatchdog,
   formatAge,
+  lookupSlippiPlayer,
+  describeSlippiPlayer,
   sanitizeForDiscord,
   CONNECT_CODE_RE,
   signApprovalToken,

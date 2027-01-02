@@ -394,6 +394,22 @@ describe('GET /tag-request/approve and /reject', () => {
     expect(roster.connectCodes).toEqual(['STAY#2']);
   });
 
+  it('keeps every code when several requests are approved at the same moment', async () => {
+    await fs.writeFile(rosterPath, JSON.stringify({ connectCodes: ['OLD#1', 'OLD#2'] }));
+    const added = ['NEW#1', 'NEW#2', 'NEW#3', 'NEW#4'];
+    await Promise.all(added.map((code) => fetch(approveLinkFor('add', code))));
+    const roster = JSON.parse(await fs.readFile(rosterPath, 'utf-8'));
+    expect([...roster.connectCodes].sort()).toEqual([...added, 'OLD#1', 'OLD#2']);
+  });
+
+  it('reports an error instead of replacing a roster it cannot read', async () => {
+    const halfWritten = '{"connectCodes": ["OLD#1", "OLD';
+    await fs.writeFile(rosterPath, halfWritten);
+    const res = await fetch(approveLinkFor('add', 'NEW#1'));
+    expect(res.status).toBe(500);
+    expect(await fs.readFile(rosterPath, 'utf-8')).toBe(halfWritten);
+  });
+
   it('rejects an expired token with 400 and makes no change', async () => {
     const res = await fetch(approveLinkFor('add', 'NOPE#1', { exp: Date.now() - 1000 }));
     expect(res.status).toBe(400);

@@ -226,4 +226,38 @@ describe('HomePage', () => {
       screen.getByText(/Couldn't load leaderboard data right now/),
     ).toBeInTheDocument());
   });
+
+  describe.each([
+    ['cannot be reached', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['is cut off', () => Promise.resolve({ ok: true, json: () => Promise.reject(new SyntaxError('Unexpected end')) })],
+  ])('when one file %s', (_, broken) => {
+    const breakFile = (suffix: string) => {
+      const working = global.fetch;
+      global.fetch = jest.fn((url: string) => (
+        url.endsWith(suffix) ? broken() : working(url)
+      )) as unknown as typeof fetch;
+    };
+
+    it.each([
+      '/weekly-movers.json', '/timestamp.json', `/history/${todayForTest}.json`,
+    ])('still shows the rankings without %s', async (suffix) => {
+      breakFile(suffix);
+      render(<HomePage />);
+      expect(await screen.findByTestId('table')).toHaveTextContent('Alpha,Beta,Charlie');
+      expect(screen.queryByText(/Couldn't load/)).not.toBeInTheDocument();
+    });
+
+    it('shows the error when it is the player list', async () => {
+      breakFile('/players.json');
+      render(<HomePage />);
+      expect(await screen.findByText(/Couldn't load leaderboard data right now/)).toBeInTheDocument();
+    });
+  });
+
+  it('says nothing about the update time when it is unknown', async () => {
+    mockFetchResponses({ '/timestamp.json': null });
+    render(<HomePage />);
+    await screen.findByTestId('table');
+    expect(screen.queryByText(/^Updated/)).not.toBeInTheDocument();
+  });
 });

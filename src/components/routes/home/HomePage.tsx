@@ -37,13 +37,17 @@ interface HistorySnapshotEntry {
   rank: number | null;
 }
 
-// Used for endpoints that may not exist yet (e.g. today's history file,
-// before the first cron run of the day, or on a brand new deployment) -
-// that's fine, it just means no rank/rating-movement data is shown yet.
+// Null for a file that isn't there yet (e.g. today's history, before the first
+// cron run of the day) and for one that fails to load or can't be read. Only
+// the player list is essential: without any other file the page just leaves
+// out what that file adds.
 const fetchJson = async (url: string) => {
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  return res.json();
+  try {
+    const res = await fetch(url);
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
 };
 
 export default function HomePage() {
@@ -82,7 +86,7 @@ export default function HomePage() {
         }
 
         const oldDataByCode = new Map<string, OldRankedProfile>(
-          ((todayHistory as HistorySnapshotEntry[]) || []).map((p) => [
+          (Array.isArray(todayHistory) ? todayHistory as HistorySnapshotEntry[] : []).map((p) => [
             p.code,
             { rank: p.rank, ratingOrdinal: p.rating },
           ]),
@@ -149,9 +153,11 @@ export default function HomePage() {
       )}
       {players && (
         <>
-          <div className="p-1 text-gray-300">
-            {`Updated ${updateDesc}`}
-          </div>
+          {updatedAt && (
+            <div className="p-1 text-gray-300">
+              {`Updated ${updateDesc}`}
+            </div>
+          )}
           {isStale && (
             <div role="status" className="m-2 px-3 py-2 max-w-md text-center text-sm rounded border border-amber-500 bg-amber-900/40 text-amber-200">
               {`Heads up: the rankings haven't updated since ${updateDesc}, so they may be out of date.`}

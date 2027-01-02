@@ -8,6 +8,7 @@ jest.mock('fs', () => ({
     access: jest.fn(),
     mkdir: jest.fn(),
     writeFile: jest.fn(),
+    rename: jest.fn(),
   },
 }));
 
@@ -71,7 +72,11 @@ describe('getPlayerConnectCodes', () => {
     expect(await getPlayerConnectCodes()).toEqual(['SEED#1']);
 
     expect(mkdirMock).toHaveBeenCalledWith(expect.any(String), { recursive: true });
-    expect(writeFileMock).toHaveBeenCalledWith(expect.any(String), playerConfig(['SEED#1']));
+    // Written beside the roster, then swapped in.
+    const [[copy, text]] = writeFileMock.mock.calls;
+    expect(text).toBe(playerConfig(['SEED#1']));
+    expect(copy).not.toMatch(/roster\.json$/);
+    expect(fs.promises.rename).toHaveBeenCalledWith(copy, expect.stringMatching(/roster\.json$/));
   });
 });
 

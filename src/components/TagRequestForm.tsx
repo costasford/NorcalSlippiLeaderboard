@@ -20,17 +20,22 @@ export function TagRequestForm() {
   const [context, setContext] = useState('');
   const [status, setStatus] = useState<Status>('idle');
   const [errorMessage, setErrorMessage] = useState('');
+  const openButtonRef = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
   const actionRef = useRef<HTMLSelectElement>(null);
   const sendAnotherRef = useRef<HTMLButtonElement>(null);
 
-  // Opening the form and sending it both remove the button that was just
-  // pressed, which would drop keyboard and screen reader users back at the
+  // Opening, cancelling and sending the form all remove the button that was
+  // just pressed, which would drop keyboard and screen reader users back at the
   // top of the page. Only step in when focus really was lost, so this never
   // pulls someone out of the search box.
   useEffect(() => {
+    const justClosed = wasOpen.current && !open;
+    wasOpen.current = open;
     if (document.activeElement !== document.body) return;
     if (status === 'success') sendAnotherRef.current?.focus();
     else if (status === 'idle' && open) actionRef.current?.focus();
+    else if (justClosed) openButtonRef.current?.focus();
   }, [status, open]);
 
   const handleSubmit = async (event: FormEvent) => {
@@ -77,6 +82,11 @@ export function TagRequestForm() {
     setOpen(true);
   };
 
+  const cancel = () => {
+    setOpen(false);
+    if (status === 'error') setStatus('idle');
+  };
+
   // Clearing an old error as soon as the code is edited also means a second
   // bad code is announced again: an alert whose text hasn't changed is silent.
   const handleCodeChange = (value: string) => {
@@ -85,7 +95,7 @@ export function TagRequestForm() {
   };
 
   const openButton = (
-    <button type="button" onClick={() => setOpen(true)} className={linkButtonClassName}>
+    <button ref={openButtonRef} type="button" onClick={() => setOpen(true)} className={linkButtonClassName}>
       Request a tag be added or removed
     </button>
   );
@@ -157,7 +167,7 @@ export function TagRequestForm() {
       <div className="flex items-center justify-between gap-2 mt-1">
         <button
           type="button"
-          onClick={() => setOpen(false)}
+          onClick={cancel}
           className="text-xs text-gray-400 hover:underline"
         >
           Cancel

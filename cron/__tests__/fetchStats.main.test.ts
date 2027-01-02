@@ -83,6 +83,60 @@ describe('main', () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  describe('when some lookups fail', () => {
+    const player = (code: string, ratingOrdinal: number) => ({
+      displayName: code,
+      connectCode: { code },
+      rankedNetplayProfile: { ratingOrdinal, wins: 10, losses: 5 },
+    });
+    const found = (code: string, rating: number) => ({ data: { getUser: player(code, rating) } });
+    const publishedCodes = () => readJson('players.json')
+      .map((p: { connectCode: { code: string } }) => p.connectCode.code);
+
+    beforeEach(() => {
+      connectCodesJson = playerConfig(['TOP#1', 'MID#2', 'LOW#3']);
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dataDir, 'players.json'),
+        JSON.stringify([player('TOP#1', 2000), player('MID#2', 1500), player('LOW#3', 1000)]),
+      );
+    });
+
+    it('keeps a player on the board with their last known stats', async () => {
+      getPlayerDataThrottledMock.mockImplementation((code: string) => (
+        code === 'TOP#1' ? Promise.reject(new Error('timeout')) : Promise.resolve(found(code, 1600))
+      ));
+
+      await main();
+
+      expect(publishedCodes()).toEqual(['TOP#1', 'MID#2', 'LOW#3']);
+      expect(readJson('players.json')[0].rankedNetplayProfile.ratingOrdinal).toBe(2000);
+    });
+
+    it('still updates everyone else when Slippi answers one lookup with an error', async () => {
+      getPlayerDataThrottledMock.mockImplementation((code: string) => Promise.resolve(
+        code === 'TOP#1' ? { errors: [{ message: 'busy' }] } : found(code, 1600),
+      ));
+
+      await main();
+
+      expect(process.exitCode).toBeUndefined();
+      expect(readJson('players.json')[1].rankedNetplayProfile.ratingOrdinal).toBe(1600);
+    });
+
+    it('publishes nothing, so the data goes stale, when most lookups fail', async () => {
+      getPlayerDataThrottledMock.mockImplementation((code: string) => (
+        code === 'LOW#3' ? Promise.resolve(found(code, 1600)) : Promise.reject(new Error('down'))
+      ));
+
+      await main();
+
+      expect(publishedCodes()).toEqual(['TOP#1', 'MID#2', 'LOW#3']);
+      expect(fs.existsSync(path.join(dataDir, 'timestamp.json'))).toBe(false);
+      expect(process.exitCode).toBe(1);
+    });
+  });
+
   it('sets a non-zero exit code and writes no leaderboard output when there are no valid connect codes', async () => {
     connectCodesJson = playerConfig([]);
 

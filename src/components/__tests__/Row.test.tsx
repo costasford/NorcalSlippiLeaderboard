@@ -111,6 +111,25 @@ describe('Row', () => {
     expect(screen.getByText('-80')).toBeInTheDocument();
   });
 
+  it.each([
+    ['gain', 2046.67, 2067.5, '2067', '+21'],
+    ['loss', 2448.83, 2421.67, '2421', '-27'],
+  ])('shows a %s that matches the whole ratings on the page', (_, before, now, rating, change) => {
+    renderRow(basePlayer({
+      rankedNetplayProfile: { ...basePlayer().rankedNetplayProfile, ratingOrdinal: now },
+      oldRankedNetplayProfile: { rank: 3, ratingOrdinal: before },
+    }));
+    expect(screen.getByText(change).parentElement).toHaveTextContent(`${rating}${change}`);
+  });
+
+  it('shows no rating change when the whole rating has not moved', () => {
+    renderRow(basePlayer({
+      rankedNetplayProfile: { ...basePlayer().rankedNetplayProfile, ratingOrdinal: 1500.2 },
+      oldRankedNetplayProfile: { rank: 3, ratingOrdinal: 1500.6 },
+    }));
+    expect(screen.getByText('1500')).toHaveTextContent(/^1500$/);
+  });
+
   it('does not show change indicators when there is no previous snapshot', () => {
     renderRow(basePlayer());
     expect(screen.queryByText('▲', { exact: false })).not.toBeInTheDocument();

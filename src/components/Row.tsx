@@ -66,10 +66,10 @@ export function Row({ player }: Props) {
     ) {
       return null;
     }
-    return Math.floor(
-      playerData.rankedNetplayProfile.ratingOrdinal
-      - playerData.oldRankedNetplayProfile.ratingOrdinal,
-    );
+    // The page shows whole ratings, so compare whole ratings. Rounding the
+    // difference down instead made gains 1 too small and losses 1 too big.
+    return Math.floor(playerData.rankedNetplayProfile.ratingOrdinal)
+      - Math.floor(playerData.oldRankedNetplayProfile.ratingOrdinal);
   };
 
   const playerRank = getRank(player);

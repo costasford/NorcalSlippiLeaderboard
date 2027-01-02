@@ -1,7 +1,7 @@
 import {
-  render, screen, waitFor, fireEvent,
+  render, screen, waitFor, fireEvent, act,
 } from '@testing-library/react';
-import HomePage from '../HomePage';
+import HomePage, { EXTRAS_LIMIT_MS, PLAYERS_LIMIT_MS } from '../HomePage';
 import { Player } from '../../../../lib/player';
 
 let mockTableShouldThrow = false;
@@ -251,6 +251,55 @@ describe('HomePage', () => {
       breakFile('/players.json');
       render(<HomePage />);
       expect(await screen.findByText(/Couldn't load leaderboard data right now/)).toBeInTheDocument();
+    });
+  });
+
+  describe('when a file takes long or never answers', () => {
+    // How many milliseconds each file takes; the others answer at once.
+    const delayFiles = (delays: Record<string, number>) => {
+      const working = global.fetch;
+      global.fetch = jest.fn(async (url: string) => {
+        const slow = Object.keys(delays)
+          .sort((a, b) => b.length - a.length)
+          .find((suffix) => url.endsWith(suffix));
+        if (slow) await new Promise((resolve) => { setTimeout(resolve, delays[slow]); });
+        return working(url);
+      }) as unknown as typeof fetch;
+    };
+    const pass = (ms: number) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
+    const NEVER = 24 * 60 * 60 * 1000;
+
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    it.each([
+      '/weekly-movers.json', '/timestamp.json', `/history/${todayForTest}.json`,
+    ])('shows the rankings without waiting for %s', async (suffix) => {
+      delayFiles({ [suffix]: NEVER });
+      render(<HomePage />);
+      await pass(EXTRAS_LIMIT_MS);
+      expect(screen.getByTestId('table')).toHaveTextContent('Alpha,Beta,Charlie');
+      expect(screen.queryByText(/Couldn't load/)).not.toBeInTheDocument();
+    });
+
+    it('shows everything on a slow connection, where every file takes long', async () => {
+      const slow = PLAYERS_LIMIT_MS - 1000;
+      delayFiles({ '.json': slow, '/weekly-movers.json': slow + EXTRAS_LIMIT_MS - 1000 });
+      render(<HomePage />);
+      await pass(slow - 1);
+      expect(screen.getByText('Loading leaderboard...')).toBeInTheDocument();
+      await pass(EXTRAS_LIMIT_MS);
+      expect(screen.getByTestId('table')).toHaveTextContent('Alpha,Beta,Charlie');
+      expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+      expect(screen.getByText('+100')).toBeInTheDocument();
+    });
+
+    it('says so when the player list never comes', async () => {
+      delayFiles({ '/players.json': NEVER });
+      render(<HomePage />);
+      await pass(PLAYERS_LIMIT_MS);
+      expect(screen.getByText(/Couldn't load leaderboard data right now/)).toBeInTheDocument();
+      expect(screen.queryByText('Loading leaderboard...')).not.toBeInTheDocument();
     });
   });
 

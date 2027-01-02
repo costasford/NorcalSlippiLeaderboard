@@ -50,6 +50,23 @@ const fetchJson = async (url: string) => {
   }
 };
 
+// A request can also hang without ever failing. The player list gets long enough
+// for a slow phone. The other files get a little longer than the list took, so a
+// slow connection still shows everything, and a stuck file holds nothing up.
+export const PLAYERS_LIMIT_MS = 30 * 1000;
+export const EXTRAS_LIMIT_MS = 3 * 1000;
+
+// `request` is a fetchJson, so it never fails.
+function orNullAfter(ms: number, request: ReturnType<typeof fetchJson>): typeof request {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    request.then((data) => {
+      clearTimeout(timer);
+      resolve(data);
+    });
+  });
+}
+
 export default function HomePage() {
   const [players, setPlayers] = useState<Player[] | null>(null);
   const [updatedAt, setUpdatedAt] = useState<dayjs.Dayjs | null>(null);
@@ -70,19 +87,25 @@ export default function HomePage() {
         // +/- indicators stay visible for a meaningful stretch instead of
         // flickering for a single cycle.
         const today = new Date().toISOString().slice(0, 10);
-        const [playersNew, todayHistory, timestamp, movers] = await Promise.all([
-          fetchJson(`${base}/players.json`),
+        // All four start together; only the waiting differs.
+        const playersRequest = fetchJson(`${base}/players.json`);
+        const extraRequests = [
           fetchJson(`${base}/history/${today}.json`),
           fetchJson(`${base}/timestamp.json`),
           fetchJson(`${base}/weekly-movers.json`),
-        ]);
-        if (movers?.gainers && movers?.losers) {
-          setWeeklyMovers(movers);
-        }
+        ];
 
+        const playersNew = await orNullAfter(PLAYERS_LIMIT_MS, playersRequest);
         if (!playersNew) {
           setError(true);
           return;
+        }
+
+        const [todayHistory, timestamp, movers] = await Promise.all(
+          extraRequests.map((request) => orNullAfter(EXTRAS_LIMIT_MS, request)),
+        );
+        if (movers?.gainers && movers?.losers) {
+          setWeeklyMovers(movers);
         }
 
         const oldDataByCode = new Map<string, OldRankedProfile>(

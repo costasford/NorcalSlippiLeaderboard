@@ -9,7 +9,7 @@ interface Props {
 export function Table({ players }: Props) {
   const isSm = useMediaQuery('(min-width: 640px)');
 
-  const th = (text: string) => <th className="text-xs md:text-sm font-medium text-white md:px-6 md:py-4 px-3 py-3">{text}</th>;
+  const th = (text: string) => <th className="text-xs md:text-sm font-medium text-white md:px-6 md:py-4 sm:px-3 px-1.5 py-3">{text}</th>;
   return (
     <>
       <table className="table-fixed text-center">

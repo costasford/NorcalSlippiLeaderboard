@@ -193,6 +193,12 @@ describe('TagRequestForm', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('limits free text to the 200 characters the server keeps', () => {
+    openForm();
+    expect(screen.getByLabelText('Player name (optional)')).toHaveAttribute('maxlength', '200');
+    expect(screen.getByLabelText('Anything else we should know? (optional)')).toHaveAttribute('maxlength', '200');
+  });
+
   it('leaves focus alone when the person has moved on to something else', async () => {
     (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
 

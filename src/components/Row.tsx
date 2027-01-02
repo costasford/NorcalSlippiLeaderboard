@@ -108,7 +108,7 @@ export function Row({ player }: Props) {
           {' '}
 
         </td>
-        <td className="text-gray-100 md:px-6 md:py-4 p-1 whitespace-nowrap text-center overflow-hidden md:max-w-full max-w-[7rem] text-elipses">
+        <td className="text-gray-100 md:px-6 md:py-4 p-1 whitespace-nowrap text-center overflow-hidden lg:max-w-full md:max-w-[15rem] max-w-[min(7.5rem,calc(100vw-14.5rem))] text-ellipsis">
           <a
             className="md:text-xl text-sm max-w-xs text-gray-300 hover:text-gray-500 hover:underline"
             href={codeToUrlSlug(player.connectCode.code)}
@@ -147,7 +147,7 @@ export function Row({ player }: Props) {
           </div>
           {isActive && player.rankedNetplayProfile.ratingUpdateCount < LOW_SET_COUNT_THRESHOLD && (
           <div
-            className="text-gray-400 text-[10px] md:text-xs italic"
+            className="text-gray-400 text-[10px] md:text-xs italic whitespace-normal"
             title="This player already has a real rank, but their rating is based on very few sets and may still be settling."
           >
             {`Rating still settling (${player.rankedNetplayProfile.ratingUpdateCount} sets)`}

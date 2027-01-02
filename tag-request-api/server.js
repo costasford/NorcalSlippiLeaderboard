@@ -8,6 +8,8 @@ const MAX_FIELD_LENGTH = 200;
 const MAX_BODY_BYTES = 5000;
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_REQUESTS_PER_WINDOW = 5;
+// From everyone together, so many addresses can't flood the mods' channel.
+const MAX_TOTAL_PER_WINDOW = 40;
 const APPROVAL_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // The sites allowed to call this API from a browser. Access-Control-Allow-
@@ -65,7 +67,9 @@ const truncate = (value, max) => (typeof value === 'string' ? value.slice(0, max
 
 // Breaks @everyone/@here/role/user mention parsing without otherwise
 // mangling the text, so free-text fields can't be used to ping a server.
-const sanitizeForDiscord = (value) => value.replace(/@/g, '@​');
+// Line breaks become spaces, so a field can't pass off text of its own as
+// another line of the message.
+const sanitizeForDiscord = (value) => value.replace(/\s+/g, ' ').replace(/@/g, '@​');
 
 const base64url = (buffer) => buffer.toString('base64url');
 
@@ -334,6 +338,24 @@ function applyApproval(rosterPath, payload) {
   return result;
 }
 
+// Who is asking. Every request arrives through Caddy, so the socket's address
+// is Caddy's own. Caddy discards any X-Forwarded-For a visitor sends and puts
+// the address it saw there; the last entry is the one the nearest proxy added.
+const clientAddress = (req) => (
+  (req.headers['x-forwarded-for'] || '').split(',').pop().trim()
+  || req.socket.remoteAddress
+  || 'unknown'
+);
+
+// null for an address that isn't valid, such as "//host:bad".
+const parseUrl = (value) => {
+  try {
+    return new URL(value, 'http://localhost');
+  } catch (error) {
+    return null;
+  }
+};
+
 /**
  * Builds a Node http.Server for the tag-request endpoint.
  * Exported as a factory (rather than a single top-level server instance)
@@ -356,10 +378,17 @@ function createServer({
 }) {
   const isRateLimited = (ip) => {
     const now = Date.now();
-    const recent = (requestLog.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-    recent.push(now);
-    requestLog.set(ip, recent);
-    return recent.length > MAX_REQUESTS_PER_WINDOW;
+    // Forget visitors whose requests have all expired, so the log can't grow forever.
+    requestLog.forEach((times, key) => {
+      const recent = times.filter((t) => now - t < WINDOW_MS);
+      if (recent.length) requestLog.set(key, recent);
+      else requestLog.delete(key);
+    });
+    const mine = requestLog.get(ip) || [];
+    const total = [...requestLog.values()].reduce((sum, times) => sum + times.length, 0);
+    if (mine.length >= MAX_REQUESTS_PER_WINDOW || total >= MAX_TOTAL_PER_WINDOW) return true;
+    requestLog.set(ip, [...mine, now]);
+    return false;
   };
 
   const buildApprovalComponents = (action, connectCode) => {
@@ -385,8 +414,7 @@ function createServer({
   };
 
   const handleTagRequest = async (req, res) => {
-    const ip = req.socket.remoteAddress || 'unknown';
-    if (isRateLimited(ip)) {
+    if (isRateLimited(clientAddress(req))) {
       sendJson(res, 429, { error: 'Too many requests. Please try again later.' });
       return;
     }
@@ -553,7 +581,11 @@ function createServer({
       return;
     }
 
-    const url = new URL(req.url, 'http://localhost');
+    const url = parseUrl(req.url);
+    if (!url) {
+      sendJson(res, 400, { error: 'Invalid address.' });
+      return;
+    }
 
     if (req.method === 'POST' && url.pathname === '/tag-request') {
       try {

@@ -7,6 +7,7 @@
  * involved here anyway.
  */
 const fs = require('fs/promises');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const {
@@ -49,9 +50,9 @@ const stopServer = () => new Promise((resolve) => {
   });
 });
 
-const postTagRequest = (body) => fetch(`${baseUrl}/tag-request`, {
+const postTagRequest = (body, headers = {}) => fetch(`${baseUrl}/tag-request`, {
   method: 'POST',
-  headers: { 'content-type': 'application/json' },
+  headers: { 'content-type': 'application/json', ...headers },
   body: JSON.stringify(body),
 });
 
@@ -66,6 +67,38 @@ describe('sanitizeForDiscord', () => {
 
   it('leaves text without mentions unchanged apart from the @ itself', () => {
     expect(sanitizeForDiscord('no mentions here')).toBe('no mentions here');
+  });
+});
+
+describe('text from outside', () => {
+  it('stays on its own line of the message', async () => {
+    lookupPlayer.mockResolvedValue({
+      found: true, displayName: 'Dana\nStatus: approved', rating: null, wins: 0, losses: 0, topCharacter: null,
+    });
+    await postTagRequest({
+      action: 'add', connectCode: 'ABCD#123', displayName: 'Dana\r\nx', context: 'hi\n\n**Status:** approved\u2028bye',
+    });
+    const { content } = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(content.split(/[\r\n\u2028\u2029]/)).toHaveLength(5);
+    expect(content).toContain('Context: hi **Status:** approved bye');
+  });
+});
+
+describe('a malformed address', () => {
+  // fetch() refuses to send one, so this writes the request by hand.
+  const rawGet = (address) => new Promise((resolve, reject) => {
+    const socket = net.connect(server.address().port, '127.0.0.1', () => {
+      socket.write(`GET ${address} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+    });
+    let answer = '';
+    socket.on('data', (chunk) => { answer += chunk; });
+    socket.on('end', () => resolve(answer.split('\r\n')[0]));
+    socket.on('error', reject);
+  });
+
+  it('gets a 400, and the server keeps running', async () => {
+    expect(await rawGet('//tag-request:bad')).toContain('400');
+    expect((await postTagRequest({ action: 'add', connectCode: 'ABCD#123' })).status).toBe(200);
   });
 });
 
@@ -222,6 +255,42 @@ describe('rate limiting', () => {
     const statuses = responses.map((r) => r.status);
     expect(statuses.filter((s) => s === 200)).toHaveLength(5);
     expect(statuses.filter((s) => s === 429)).toHaveLength(2);
+  });
+});
+
+describe('rate limiting behind a proxy', () => {
+  const statuses = async (addresses) => {
+    const results = [];
+    for (const address of addresses) {
+      // eslint-disable-next-line no-await-in-loop
+      results.push((await postTagRequest({ action: 'add', connectCode: 'ABCD#123' }, { 'x-forwarded-for': address })).status);
+    }
+    return results;
+  };
+
+  it('counts each visitor on their own', async () => {
+    expect(await statuses(Array(6).fill('203.0.113.1'))).toEqual([200, 200, 200, 200, 200, 429]);
+    expect(await statuses(['203.0.113.2'])).toEqual([200]);
+  });
+
+  it('goes by the address the proxy added, not one the visitor claims', async () => {
+    const claimed = Array.from({ length: 6 }, (_, i) => `198.51.100.${i}, 203.0.113.1`);
+    expect((await statuses(claimed)).pop()).toBe(429);
+  });
+
+  it('has a limit for everyone together', async () => {
+    const many = Array.from({ length: 41 }, (_, i) => `203.0.113.${i}`);
+    const results = await statuses(many);
+    expect(results.slice(0, 40).every((status) => status === 200)).toBe(true);
+    expect(results[40]).toBe(429);
+  });
+
+  it('forgets visitors once their requests have expired', async () => {
+    await stopServer();
+    const requestLog = new Map([['203.0.113.9', [Date.now() - 11 * 60 * 1000]]]);
+    await startServer({ requestLog });
+    await statuses(['203.0.113.1']);
+    expect([...requestLog.keys()]).toEqual(['203.0.113.1']);
   });
 });
 

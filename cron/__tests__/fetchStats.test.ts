@@ -277,6 +277,45 @@ describe('writeWeeklyMovers', () => {
     expect(losers).toEqual([]);
   });
 
+  it('leaves out players with no sets in the latest snapshot, such as after a season reset', async () => {
+    writeHistoryFile(daysAgoStr(7), [
+      {
+        code: 'RESET#1', name: 'Not played yet', rating: 2300, rank: 1,
+      },
+      {
+        code: 'REAL#1', name: 'Real loss', rating: 1600, rank: 2,
+      },
+    ]);
+    writeHistoryFile(daysAgoStr(0), [
+      {
+        code: 'RESET#1', name: 'Not played yet', rating: 1100, rank: null,
+      },
+      {
+        code: 'REAL#1', name: 'Real loss', rating: 1500, rank: 1,
+      },
+    ]);
+
+    await writeWeeklyMovers(dataDir, historyDir);
+
+    const { gainers, losers } = readWeeklyMovers();
+    expect(gainers).toEqual([]);
+    expect(losers.map((m: { code: string }) => m.code)).toEqual(['REAL#1']);
+  });
+
+  it('only lists real gains as gainers and real drops as losers', async () => {
+    const snapshot = (ratings: number[]) => ratings.map((rating, i) => ({
+      code: `P${i}#0`, name: `P${i}`, rating, rank: i + 1,
+    }));
+    writeHistoryFile(daysAgoStr(7), snapshot([1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000]));
+    writeHistoryFile(daysAgoStr(0), snapshot([1070, 1060, 1050, 1040, 1030, 1020, 1000, 990]));
+
+    await writeWeeklyMovers(dataDir, historyDir);
+
+    const { gainers, losers } = readWeeklyMovers();
+    expect(gainers.map((m: { delta: number }) => m.delta)).toEqual([70, 60, 50, 40, 30]);
+    expect(losers.map((m: { delta: number }) => m.delta)).toEqual([-10]);
+  });
+
   it('keeps gainers and losers from overlapping in a small player pool', async () => {
     const oldDate = daysAgoStr(10);
     const newDate = daysAgoStr(0);

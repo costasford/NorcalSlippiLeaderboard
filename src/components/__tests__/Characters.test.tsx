@@ -86,4 +86,15 @@ describe('Characters', () => {
     fireEvent.click(screen.getByRole('button'));
     expect(screen.getByRole('button', { name: 'Show fewer characters' })).toBeInTheDocument();
   });
+
+  it('keeps keyboard focus on the toggle when it is pressed', () => {
+    render(<Characters player={makePlayer(characterList(6))} totalGames={21} />);
+    screen.getByRole('button').focus();
+
+    fireEvent.click(screen.getByRole('button'));
+    expect(screen.getByRole('button', { name: 'Show fewer characters' })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button'));
+    expect(screen.getByRole('button', { name: 'Show all 6 characters' })).toHaveFocus();
+  });
 });

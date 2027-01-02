@@ -171,6 +171,28 @@ describe('TagRequestForm', () => {
     expect(await screen.findByText('Send another request')).toHaveFocus();
   });
 
+  it('moves focus back to the open button on Cancel, but not on page load', () => {
+    render(<TagRequestForm />);
+    expect(document.body).toHaveFocus();
+
+    fireEvent.click(screen.getByText('Request a tag be added or removed'));
+    screen.getByText('Cancel').focus();
+    fireEvent.click(screen.getByText('Cancel'));
+    expect(screen.getByText('Request a tag be added or removed')).toHaveFocus();
+  });
+
+  it('drops an old error on Cancel, so reopening starts at the first field', async () => {
+    openForm();
+    fillConnectCode('bad');
+    fireEvent.click(screen.getByText('Send'));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+
+    screen.getByText('Cancel').focus();
+    fireEvent.click(screen.getByText('Cancel'));
+    fireEvent.click(screen.getByText('Request a tag be added or removed'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('leaves focus alone when the person has moved on to something else', async () => {
     (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
 

@@ -106,4 +106,86 @@ describe('TagRequestForm', () => {
 
     expect(await screen.findByText('Too many requests. Please try again later.')).toBeInTheDocument();
   });
+
+  it('can send a second request without reloading, starting from an empty form', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+
+    openForm();
+    fireEvent.change(screen.getByLabelText('What would you like?'), { target: { value: 'remove' } });
+    fillConnectCode('abcd#123');
+    fireEvent.change(screen.getByLabelText('Player name (optional)'), { target: { value: 'First Player' } });
+    fireEvent.click(screen.getByText('Send'));
+    fireEvent.click(await screen.findByText('Send another request'));
+
+    expect(screen.queryByText('Thanks! Your request has been sent.')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('What would you like?')).toHaveValue('add');
+    expect(screen.getByLabelText('Slippi connect code')).toHaveValue('');
+    expect(screen.getByLabelText('Player name (optional)')).toHaveValue('');
+
+    fillConnectCode('wxyz#789');
+    fireEvent.click(screen.getByText('Send'));
+    expect(await screen.findByText('Thanks! Your request has been sent.')).toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse((global.fetch as jest.Mock).mock.calls[1][1].body)).toEqual({
+      action: 'add', connectCode: 'WXYZ#789', displayName: '', context: '',
+    });
+  });
+
+  it('announces success through a status area that was there from the start', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+
+    render(<TagRequestForm />);
+    const statusArea = screen.getByRole('status');
+    expect(statusArea).toBeEmptyDOMElement();
+
+    fireEvent.click(screen.getByText('Request a tag be added or removed'));
+    fillConnectCode('abcd#123');
+    fireEvent.click(screen.getByText('Send'));
+
+    await waitFor(() => expect(statusArea).toHaveTextContent('Thanks! Your request has been sent.'));
+    expect(statusArea).toBeInTheDocument();
+  });
+
+  it('announces an error, and clears it on edit so the next one is announced too', async () => {
+    openForm();
+    fillConnectCode('bad');
+    fireEvent.click(screen.getByText('Send'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a valid connect code, e.g. ABCD#123.');
+
+    fillConnectCode('still bad');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Send'));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+
+  it('moves focus to what replaced the button that was pressed', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+
+    openForm();
+    expect(screen.getByLabelText('What would you like?')).toHaveFocus();
+
+    screen.getByText('Send').focus();
+    fillConnectCode('abcd#123');
+    fireEvent.click(screen.getByText('Send'));
+    expect(await screen.findByText('Send another request')).toHaveFocus();
+  });
+
+  it('leaves focus alone when the person has moved on to something else', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+
+    render(
+      <>
+        <TagRequestForm />
+        <input aria-label="search" />
+      </>,
+    );
+    fireEvent.click(screen.getByText('Request a tag be added or removed'));
+    fillConnectCode('abcd#123');
+    fireEvent.click(screen.getByText('Send'));
+    screen.getByLabelText('search').focus();
+
+    expect(await screen.findByText('Send another request')).toBeInTheDocument();
+    expect(screen.getByLabelText('search')).toHaveFocus();
+  });
 });

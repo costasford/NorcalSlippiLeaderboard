@@ -1,4 +1,6 @@
-import { FormEvent, useState } from 'react';
+import {
+  FormEvent, useEffect, useRef, useState,
+} from 'react';
 import * as settings from '../../settings';
 
 type Action = 'add' | 'remove';
@@ -8,6 +10,7 @@ const CONNECT_CODE_RE = /^[A-Z0-9]+#[0-9]+$/;
 
 const inputClassName = 'w-full px-2 py-1.5 rounded bg-gray-900 text-gray-100 placeholder-gray-500 border border-gray-600 focus:outline-none focus:border-indigo-400 text-sm';
 const labelClassName = 'text-xs text-gray-400';
+const linkButtonClassName = 'text-sm text-gray-400 hover:text-indigo-400 hover:underline mb-2';
 
 export function TagRequestForm() {
   const [open, setOpen] = useState(false);
@@ -17,6 +20,18 @@ export function TagRequestForm() {
   const [context, setContext] = useState('');
   const [status, setStatus] = useState<Status>('idle');
   const [errorMessage, setErrorMessage] = useState('');
+  const actionRef = useRef<HTMLSelectElement>(null);
+  const sendAnotherRef = useRef<HTMLButtonElement>(null);
+
+  // Opening the form and sending it both remove the button that was just
+  // pressed, which would drop keyboard and screen reader users back at the
+  // top of the page. Only step in when focus really was lost, so this never
+  // pulls someone out of the search box.
+  useEffect(() => {
+    if (document.activeElement !== document.body) return;
+    if (status === 'success') sendAnotherRef.current?.focus();
+    else if (status === 'idle' && open) actionRef.current?.focus();
+  }, [status, open]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -47,6 +62,7 @@ export function TagRequestForm() {
       }
 
       setStatus('success');
+      setAction('add');
       setConnectCode('');
       setDisplayName('');
       setContext('');
@@ -56,27 +72,31 @@ export function TagRequestForm() {
     }
   };
 
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="text-sm text-gray-400 hover:text-indigo-400 hover:underline mb-2"
-      >
-        Request a tag be added or removed
-      </button>
-    );
-  }
+  const sendAnother = () => {
+    setStatus('idle');
+    setOpen(true);
+  };
 
-  if (status === 'success') {
-    return (
-      <div className="text-sm text-gray-300 mb-2 text-center">
-        Thanks! Your request has been sent.
-      </div>
-    );
-  }
+  // Clearing an old error as soon as the code is edited also means a second
+  // bad code is announced again: an alert whose text hasn't changed is silent.
+  const handleCodeChange = (value: string) => {
+    setConnectCode(value);
+    if (status === 'error') setStatus('idle');
+  };
 
-  return (
+  const openButton = (
+    <button type="button" onClick={() => setOpen(true)} className={linkButtonClassName}>
+      Request a tag be added or removed
+    </button>
+  );
+
+  const sendAnotherButton = (
+    <button ref={sendAnotherRef} type="button" onClick={sendAnother} className={linkButtonClassName}>
+      Send another request
+    </button>
+  );
+
+  const form = (
     <form
       onSubmit={handleSubmit}
       className="w-full max-w-xs mb-3 p-3 rounded bg-gray-800 border border-gray-600 flex flex-col gap-2"
@@ -85,6 +105,7 @@ export function TagRequestForm() {
         What would you like?
         <select
           id="tag-request-action"
+          ref={actionRef}
           className={inputClassName}
           value={action}
           onChange={(e) => setAction(e.target.value as Action)}
@@ -101,7 +122,7 @@ export function TagRequestForm() {
           type="text"
           required
           value={connectCode}
-          onChange={(e) => setConnectCode(e.target.value)}
+          onChange={(e) => handleCodeChange(e.target.value)}
           placeholder="ABCD#123"
           className={inputClassName}
         />
@@ -130,7 +151,7 @@ export function TagRequestForm() {
       </label>
 
       {status === 'error' && (
-        <div className="text-xs text-red-400">{errorMessage}</div>
+        <div role="alert" className="text-xs text-red-400">{errorMessage}</div>
       )}
 
       <div className="flex items-center justify-between gap-2 mt-1">
@@ -160,5 +181,20 @@ export function TagRequestForm() {
         </div>
       </div>
     </form>
+  );
+
+  let content = openButton;
+  if (status === 'success') content = sendAnotherButton;
+  else if (open) content = form;
+
+  return (
+    <div className="w-full flex flex-col items-center">
+      {/* Always on the page, even when empty: screen readers only announce
+          text that appears inside a status area they already know about. */}
+      <div role="status" className="text-sm text-gray-300 text-center">
+        {status === 'success' && 'Thanks! Your request has been sent.'}
+      </div>
+      {content}
+    </div>
   );
 }

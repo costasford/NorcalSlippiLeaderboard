@@ -21,13 +21,23 @@ const getRosterPath = () => {
   return path.join(dataDir, 'roster.json');
 };
 
+// Writes a copy, then swaps it in. A rename happens all at once, so a visitor
+// or the next run sees the old file or the new one, never half of one, even if
+// the container stops mid-write. The ending differs from tag-request-api's
+// ".tmp", since both programs write roster.json.
+const writeWhole = async (file: string, text: string) => {
+  const copy = `${file}.partial`;
+  await fs.writeFile(copy, text);
+  await fs.rename(copy, file);
+};
+
 const seedRosterIfMissing = async (rosterPath: string) => {
   try {
     await fs.access(rosterPath);
   } catch {
     await fs.mkdir(path.dirname(rosterPath), { recursive: true });
     const seed = await fs.readFile(path.join(__dirname, 'players.json'), 'utf-8');
-    await fs.writeFile(rosterPath, seed);
+    await writeWhole(rosterPath, seed);
     console.log(`Seeded ${rosterPath} from the bundled default player list.`);
   }
 };
@@ -161,6 +171,34 @@ export const toSnapshot = (players: SnapshottablePlayer[]): HistorySnapshotEntry
   }));
 };
 
+interface Snapshot {
+  date: string;
+  entries: HistorySnapshotEntry[];
+}
+
+const readSnapshot = async (file: string): Promise<HistorySnapshotEntry[]> => {
+  const entries = JSON.parse(await fs.readFile(file, 'utf-8'));
+  if (!Array.isArray(entries)) throw new Error('not a list of players');
+  return entries;
+};
+
+// Every retained snapshot, oldest first. A damaged one is left out with a
+// warning: it should cost its own day, not every chart until it's pruned.
+const readSnapshots = async (historyDir: string): Promise<Snapshot[]> => {
+  const files = (await fs.readdir(historyDir))
+    .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f))
+    .sort();
+  const snapshots = await Promise.all(files.map(async (file) => {
+    try {
+      return { date: file.slice(0, 10), entries: await readSnapshot(path.join(historyDir, file)) };
+    } catch (error) {
+      console.warn(`Skipping unreadable history snapshot ${file}:`, error instanceof Error ? error.message : error);
+      return null;
+    }
+  }));
+  return snapshots.filter((snapshot): snapshot is Snapshot => snapshot !== null);
+};
+
 // One snapshot per calendar day, kept for HISTORY_RETENTION_DAYS, so we can
 // compare "now" against "about a week ago" for a biggest-movers view.
 export async function recordHistorySnapshot(historyDir: string, snapshot: HistorySnapshotEntry[]) {
@@ -169,10 +207,11 @@ export async function recordHistorySnapshot(historyDir: string, snapshot: Histor
   const todayFile = path.join(historyDir, `${today}.json`);
 
   try {
-    await fs.access(todayFile);
+    // Read, not just looked for: a damaged file is replaced while it's still today.
+    await readSnapshot(todayFile);
     console.log(`History snapshot for ${today} already exists, skipping.`);
   } catch {
-    await fs.writeFile(todayFile, JSON.stringify(snapshot, null, 2));
+    await writeWhole(todayFile, JSON.stringify(snapshot, null, 2));
     console.log(`Wrote history snapshot for ${today}.`);
   }
 
@@ -192,47 +231,39 @@ export async function recordHistorySnapshot(historyDir: string, snapshot: Histor
 // week old (or the oldest we have, if less than a week of history exists
 // yet) and writes the top gainers/losers for the frontend to show.
 export async function writeWeeklyMovers(dataDir: string, historyDir: string) {
-  const files = (await fs.readdir(historyDir))
-    .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f))
-    .sort();
+  const snapshots = await readSnapshots(historyDir);
 
-  if (files.length < 2) {
+  if (snapshots.length < 2) {
     console.log('Not enough history yet for weekly movers.');
     return;
   }
 
-  const latestFile = files[files.length - 1];
+  const latest = snapshots[snapshots.length - 1];
   const targetTime = Date.now() - WEEKLY_MOVERS_TARGET_DAYS * 24 * 60 * 60 * 1000;
-  // files is sorted oldest -> newest, so among snapshots old enough to
+  // snapshots is sorted oldest -> newest, so among those old enough to
   // qualify, the LAST one is the one closest to exactly a week ago. Using
   // the first (oldest) would keep widening the comparison window toward
   // the full retention period as more history accumulates.
-  const qualifying = files.filter(
-    (f) => new Date(`${f.slice(0, 10)}T00:00:00Z`).getTime() <= targetTime,
+  const qualifying = snapshots.filter(
+    ({ date }) => new Date(`${date}T00:00:00Z`).getTime() <= targetTime,
   );
-  const comparisonFile = qualifying.length ? qualifying[qualifying.length - 1] : files[0];
+  const comparison = qualifying.length ? qualifying[qualifying.length - 1] : snapshots[0];
 
-  if (comparisonFile === latestFile) {
+  if (comparison === latest) {
     console.log('Only one history snapshot exists so far - skipping weekly movers.');
     return;
   }
 
-  const [comparisonData, latestData]: [HistorySnapshotEntry[], HistorySnapshotEntry[]] = (
-    await Promise.all([
-      fs.readFile(path.join(historyDir, comparisonFile), 'utf-8').then(JSON.parse),
-      fs.readFile(path.join(historyDir, latestFile), 'utf-8').then(JSON.parse),
-    ])
-  );
   // A null rank means the player had no counted sets yet, so their "rating"
   // is Slippi's 1100 placeholder. Comparing against it would list anyone who
   // simply started playing as a huge gainer. The same goes for the latest
   // snapshot: if a season reset clears the set counts, people who haven't
   // played yet could show up as huge fallers.
   const comparisonMap = new Map(
-    comparisonData.filter((p) => p.rank !== null).map((p) => [p.code, p]),
+    comparison.entries.filter((p) => p.rank !== null).map((p) => [p.code, p]),
   );
 
-  const movers = latestData
+  const movers = latest.entries
     .filter((p) => p.rank !== null && comparisonMap.has(p.code))
     .map((p) => {
       const old = comparisonMap.get(p.code)!;
@@ -251,11 +282,11 @@ export async function writeWeeklyMovers(dataDir: string, historyDir: string) {
   const gainers = movers.filter((p) => p.delta > 0).slice(0, 5);
   const losers = movers.filter((p) => p.delta < 0).slice(-5).reverse();
 
-  await fs.writeFile(
+  await writeWhole(
     path.join(dataDir, 'weekly-movers.json'),
-    JSON.stringify({ comparisonDate: comparisonFile.replace('.json', ''), gainers, losers }, null, 2),
+    JSON.stringify({ comparisonDate: comparison.date, gainers, losers }, null, 2),
   );
-  console.log(`Wrote weekly movers (comparing against ${comparisonFile}).`);
+  console.log(`Wrote weekly movers (comparing against ${comparison.date}).`);
 }
 
 export interface RatingHistory {
@@ -270,17 +301,11 @@ export interface RatingHistory {
 // chart any player's last ~month with a single fetch instead of one request
 // per day. Cheap to rebuild each run: at most HISTORY_RETENTION_DAYS small files.
 export async function writeRatingHistory(dataDir: string, historyDir: string) {
-  const files = (await fs.readdir(historyDir))
-    .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f))
-    .sort();
-
-  const dates = files.map((f) => f.slice(0, 10));
+  const snapshots = await readSnapshots(historyDir);
+  const dates = snapshots.map(({ date }) => date);
   const players: RatingHistory['players'] = {};
 
-  const snapshots: HistorySnapshotEntry[][] = await Promise.all(
-    files.map((f) => fs.readFile(path.join(historyDir, f), 'utf-8').then(JSON.parse)),
-  );
-  snapshots.forEach((entries, dayIndex) => {
+  snapshots.forEach(({ entries }, dayIndex) => {
     entries.forEach((entry) => {
       if (!players[entry.code]) {
         players[entry.code] = {
@@ -296,7 +321,7 @@ export async function writeRatingHistory(dataDir: string, historyDir: string) {
   });
 
   const history: RatingHistory = { dates, players };
-  await fs.writeFile(path.join(dataDir, 'rating-history.json'), JSON.stringify(history));
+  await writeWhole(path.join(dataDir, 'rating-history.json'), JSON.stringify(history));
   console.log(`Wrote rating history (${dates.length} days, ${Object.keys(players).length} players).`);
 }
 
@@ -317,8 +342,8 @@ export async function main() {
     const currentFile = path.join(dataDir, 'players.json');
     const timestampFile = path.join(dataDir, 'timestamp.json');
 
-    await fs.writeFile(currentFile, JSON.stringify(players, null, 2));
-    await fs.writeFile(timestampFile, JSON.stringify({ updated: Date.now() }, null, 2));
+    await writeWhole(currentFile, JSON.stringify(players, null, 2));
+    await writeWhole(timestampFile, JSON.stringify({ updated: Date.now() }, null, 2));
     console.log(`Wrote ${players.length} players to ${currentFile}`);
 
     const historyDir = path.join(dataDir, 'history');

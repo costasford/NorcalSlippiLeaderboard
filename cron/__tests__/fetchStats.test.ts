@@ -126,6 +126,25 @@ describe('recordHistorySnapshot', () => {
     expect(readHistoryFile(daysAgoStr(0))).toEqual(original);
   });
 
+  it('replaces a snapshot for today that was cut off mid-write', async () => {
+    writeHistoryFile(daysAgoStr(0), []);
+    fs.writeFileSync(path.join(historyDir, `${daysAgoStr(0)}.json`), '[{"code": "ABCD#1');
+    const snapshot = [{
+      code: 'ABCD#123', name: 'Someone', rating: 1500, rank: 1,
+    }];
+    await recordHistorySnapshot(historyDir, snapshot);
+    expect(readHistoryFile(daysAgoStr(0))).toEqual(snapshot);
+  });
+
+  it('leaves no snapshot behind when the write is cut off', async () => {
+    jest.spyOn(fs.promises, 'writeFile').mockImplementation(async (file) => {
+      fs.writeFileSync(file as string, '[{"code": "ABCD#1');
+      throw new Error('stopped');
+    });
+    await expect(recordHistorySnapshot(historyDir, [])).rejects.toThrow('stopped');
+    expect(fs.existsSync(path.join(historyDir, `${daysAgoStr(0)}.json`))).toBe(false);
+  });
+
   it('prunes snapshots older than the retention window', async () => {
     const staleDate = daysAgoStr(HISTORY_RETENTION_DAYS + 5);
     writeHistoryFile(staleDate, [{ code: 'OLD#1', name: 'Old', rating: 1000 }]);
@@ -379,5 +398,33 @@ describe('writeRatingHistory', () => {
     await writeRatingHistory(dataDir, historyDir);
 
     expect(readRatingHistory().players['A#1'].rank).toEqual([null]);
+  });
+});
+
+describe('with one damaged snapshot', () => {
+  const entry = (rating: number) => [{
+    code: 'ABCD#123', name: 'Someone', rating, rank: 1,
+  }];
+
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    writeHistoryFile(daysAgoStr(9), entry(1400));
+    writeHistoryFile(daysAgoStr(8), []);
+    fs.writeFileSync(path.join(historyDir, `${daysAgoStr(8)}.json`), '[{"code": "ABCD#1');
+    writeHistoryFile(daysAgoStr(0), entry(1500));
+  });
+
+  it('charts the other days', async () => {
+    await writeRatingHistory(dataDir, historyDir);
+    const history = JSON.parse(fs.readFileSync(path.join(dataDir, 'rating-history.json'), 'utf-8'));
+    expect(history.dates).toEqual([daysAgoStr(9), daysAgoStr(0)]);
+    expect(history.players['ABCD#123'].rating).toEqual([1400, 1500]);
+  });
+
+  it('compares weekly movers against the nearest good day', async () => {
+    await writeWeeklyMovers(dataDir, historyDir);
+    expect(readWeeklyMovers()).toMatchObject({
+      comparisonDate: daysAgoStr(9), gainers: [{ code: 'ABCD#123', delta: 100 }],
+    });
   });
 });

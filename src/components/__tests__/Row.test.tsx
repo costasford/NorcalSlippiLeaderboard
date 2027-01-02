@@ -117,17 +117,18 @@ describe('Row', () => {
     expect(screen.queryByText('▼', { exact: false })).not.toBeInTheDocument();
   });
 
-  it('suppresses only the rank arrow (not the rating indicator) when the old snapshot has no rank', () => {
+  it('shows no change indicators when the old snapshot has no rank', () => {
     // A null old rank means the player hadn't played any sets yet when
-    // today's snapshot was taken - no ladder position to compare against,
-    // but their rating movement since then is still meaningful.
+    // today's snapshot was taken, so its rating is Slippi's 1100
+    // placeholder and the difference isn't a real gain or loss.
     const player = basePlayer({
-      oldRankedNetplayProfile: { rank: null, ratingOrdinal: 950 },
+      rankedNetplayProfile: { ...basePlayer().rankedNetplayProfile, ratingOrdinal: 1590 },
+      oldRankedNetplayProfile: { rank: null, ratingOrdinal: 1100 },
     });
     renderRow(player);
     expect(screen.queryByText('▲', { exact: false })).not.toBeInTheDocument();
     expect(screen.queryByText('▼', { exact: false })).not.toBeInTheDocument();
-    expect(screen.getByText('+50')).toBeInTheDocument();
+    expect(screen.queryByText('+490')).not.toBeInTheDocument();
   });
 
   it('flags a low set count as still settling', () => {

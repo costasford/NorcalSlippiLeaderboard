@@ -225,13 +225,15 @@ export async function writeWeeklyMovers(dataDir: string, historyDir: string) {
   );
   // A null rank means the player had no counted sets yet, so their "rating"
   // is Slippi's 1100 placeholder. Comparing against it would list anyone who
-  // simply started playing as a huge gainer.
+  // simply started playing as a huge gainer. The same goes for the latest
+  // snapshot: if a season reset clears the set counts, people who haven't
+  // played yet could show up as huge fallers.
   const comparisonMap = new Map(
     comparisonData.filter((p) => p.rank !== null).map((p) => [p.code, p]),
   );
 
   const movers = latestData
-    .filter((p) => comparisonMap.has(p.code))
+    .filter((p) => p.rank !== null && comparisonMap.has(p.code))
     .map((p) => {
       const old = comparisonMap.get(p.code)!;
       return {
@@ -244,10 +246,10 @@ export async function writeWeeklyMovers(dataDir: string, historyDir: string) {
     })
     .sort((a, b) => b.delta - a.delta);
 
-  // Slice from opposite ends so a small player pool never puts the same
-  // person in both the gainers and losers lists.
-  const gainers = movers.slice(0, 5);
-  const losers = movers.slice(Math.max(5, movers.length - 5)).reverse();
+  // Checking the direction keeps a quiet week from listing someone who gained
+  // points as a faller, or the same person in both lists.
+  const gainers = movers.filter((p) => p.delta > 0).slice(0, 5);
+  const losers = movers.filter((p) => p.delta < 0).slice(-5).reverse();
 
   await fs.writeFile(
     path.join(dataDir, 'weekly-movers.json'),

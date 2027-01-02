@@ -7,6 +7,9 @@ type Action = 'add' | 'remove';
 type Status = 'idle' | 'submitting' | 'success' | 'error';
 
 const CONNECT_CODE_RE = /^[A-Z0-9]+#[0-9]+$/;
+// tag-request-api cuts free text off here (its MAX_FIELD_LENGTH). Stopping at
+// the same length lets people see that, instead of losing the end unnoticed.
+const MAX_TEXT_LENGTH = 200;
 
 const inputClassName = 'w-full px-2 py-1.5 rounded bg-gray-900 text-gray-100 placeholder-gray-500 border border-gray-600 focus:outline-none focus:border-indigo-400 text-sm';
 const labelClassName = 'text-xs text-gray-400';
@@ -144,6 +147,7 @@ export function TagRequestForm() {
           id="tag-request-name"
           type="text"
           value={displayName}
+          maxLength={MAX_TEXT_LENGTH}
           onChange={(e) => setDisplayName(e.target.value)}
           className={inputClassName}
         />
@@ -154,6 +158,7 @@ export function TagRequestForm() {
         <textarea
           id="tag-request-context"
           value={context}
+          maxLength={MAX_TEXT_LENGTH}
           onChange={(e) => setContext(e.target.value)}
           rows={2}
           className={inputClassName}

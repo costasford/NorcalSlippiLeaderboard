@@ -201,7 +201,12 @@ export async function writeWeeklyMovers(dataDir: string, historyDir: string) {
       fs.readFile(path.join(historyDir, latestFile), 'utf-8').then(JSON.parse),
     ])
   );
-  const comparisonMap = new Map(comparisonData.map((p) => [p.code, p]));
+  // A null rank means the player had no counted sets yet, so their "rating"
+  // is Slippi's 1100 placeholder. Comparing against it would list anyone who
+  // simply started playing as a huge gainer.
+  const comparisonMap = new Map(
+    comparisonData.filter((p) => p.rank !== null).map((p) => [p.code, p]),
+  );
 
   const movers = latestData
     .filter((p) => comparisonMap.has(p.code))

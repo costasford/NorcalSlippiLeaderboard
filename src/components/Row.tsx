@@ -58,7 +58,12 @@ export function Row({ player }: Props) {
   };
 
   const getRatingChange = (playerData: Player) => {
-    if (!playerData.oldRankedNetplayProfile || !playerData.oldRankedNetplayProfile.ratingOrdinal) {
+    // No old rank means no counted sets yet at the start of today, so the old
+    // rating is Slippi's 1100 placeholder and there's no real change to show.
+    if (
+      !playerData.oldRankedNetplayProfile?.rank
+      || !playerData.oldRankedNetplayProfile.ratingOrdinal
+    ) {
       return null;
     }
     return Math.floor(

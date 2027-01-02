@@ -251,6 +251,32 @@ describe('writeWeeklyMovers', () => {
     expect(allCodes).toEqual(['STAYED#1']);
   });
 
+  it('leaves out players who had not played any sets by the older snapshot', async () => {
+    // A null rank marks Slippi's 1100 placeholder rating, not a real one.
+    writeHistoryFile(daysAgoStr(7), [
+      {
+        code: 'STARTED#1', name: 'Just started', rating: 1100, rank: null,
+      },
+      {
+        code: 'REAL#1', name: 'Real gain', rating: 1500, rank: 1,
+      },
+    ]);
+    writeHistoryFile(daysAgoStr(0), [
+      {
+        code: 'STARTED#1', name: 'Just started', rating: 2046, rank: 1,
+      },
+      {
+        code: 'REAL#1', name: 'Real gain', rating: 1600, rank: 2,
+      },
+    ]);
+
+    await writeWeeklyMovers(dataDir, historyDir);
+
+    const { gainers, losers } = readWeeklyMovers();
+    expect(gainers.map((m: { code: string }) => m.code)).toEqual(['REAL#1']);
+    expect(losers).toEqual([]);
+  });
+
   it('keeps gainers and losers from overlapping in a small player pool', async () => {
     const oldDate = daysAgoStr(10);
     const newDate = daysAgoStr(0);

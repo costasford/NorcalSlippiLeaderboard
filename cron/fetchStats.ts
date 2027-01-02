@@ -1,7 +1,7 @@
 import * as syncFs from 'fs';
 import * as path from 'path';
 import {
-  getPlayerDataThrottled, SlippiApiResponse, SlippiUser, SlippiRankedNetplayProfile,
+  getPlayerDataThrottled, SlippiUser, SlippiRankedNetplayProfile,
 } from './slippi';
 
 const fs = syncFs.promises;
@@ -56,6 +56,19 @@ export const getPlayerConnectCodes = async (): Promise<string[]> => {
   }
 };
 
+// What the last run published, by connect code. Empty on the very first run.
+const readLastPublished = async (): Promise<Map<string, SlippiUser>> => {
+  try {
+    const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
+    const players: SlippiUser[] = JSON.parse(
+      await fs.readFile(path.join(dataDir, 'players.json'), 'utf-8'),
+    );
+    return new Map(players.map((p) => [p.connectCode.code, p]));
+  } catch {
+    return new Map();
+  }
+};
+
 export const getPlayers = async () => {
   try {
     const codes = await getPlayerConnectCodes();
@@ -64,27 +77,36 @@ export const getPlayers = async () => {
     }
 
     console.log(`Found ${codes.length} player codes`);
-    const allData = codes.map((code) => getPlayerDataThrottled(code));
-    const results = await Promise.all(allData.map((p) => p.catch((e) => {
-      console.error('Failed to fetch data for player:', e.message);
-      return e;
-    })));
+    const lastPublished = await readLastPublished();
 
-    const validResults = results.filter(
-      (result): result is SlippiApiResponse => !(result instanceof Error),
-    );
-    console.log(`Successfully fetched data for ${validResults.length}/${codes.length} players`);
+    // A failed lookup falls back to the player's last known stats. Dropping
+    // them instead would move everyone below them up a rank until the next run.
+    let failures = 0;
+    const users = await Promise.all(codes.map(async (code) => {
+      try {
+        return (await getPlayerDataThrottled(code)).data.getUser;
+      } catch (e) {
+        failures += 1;
+        console.error(`Failed to fetch data for ${code}:`, e instanceof Error ? e.message : e);
+        return lastPublished.get(code) ?? null;
+      }
+    }));
+    console.log(`Successfully fetched data for ${codes.length - failures}/${codes.length} players`);
+
+    // Mostly old stats shouldn't go out as a fresh update. Stopping here keeps
+    // the last good files, and their age sets off the stale-data warnings.
+    if (failures > codes.length / 2) {
+      throw new Error(`${failures} of ${codes.length} lookups failed`);
+    }
 
     // getUser returns the User directly (no nested .user), and a valid
     // account may still have no rankedNetplayProfile if they haven't
     // played ranked this season - skip those rather than crash sorting.
-    const unsortedPlayers = validResults
-      .map((result) => result.data.getUser)
-      .filter(
-        (user): user is SlippiUser & { rankedNetplayProfile: SlippiRankedNetplayProfile } => (
-          Boolean(user?.rankedNetplayProfile)
-        ),
-      );
+    const unsortedPlayers = users.filter(
+      (user): user is SlippiUser & { rankedNetplayProfile: SlippiRankedNetplayProfile } => (
+        Boolean(user?.rankedNetplayProfile)
+      ),
+    );
     console.log(`${unsortedPlayers.length} of ${codes.length} codes returned ranked data`);
 
     return unsortedPlayers.sort(

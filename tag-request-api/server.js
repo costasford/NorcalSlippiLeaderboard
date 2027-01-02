@@ -281,24 +281,31 @@ function verifyApprovalToken(secret, token) {
   return payload;
 }
 
+// Only a missing file counts as an empty roster. Any other failure is thrown,
+// so an approval can't replace a roster it couldn't read with a single code.
 async function readRoster(rosterPath) {
   try {
     return JSON.parse(await fs.readFile(rosterPath, 'utf-8'));
   } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
     return { connectCodes: [], lastUpdated: '', description: 'Auto-created by tag-request-api.' };
   }
 }
 
 async function writeRoster(rosterPath, roster) {
   await fs.mkdir(path.dirname(rosterPath), { recursive: true });
-  await fs.writeFile(rosterPath, JSON.stringify(roster, null, 2));
+  // Write a copy, then swap it in: the cron job reads this file too, and a
+  // rename means it sees the old roster or the new one, never half of one.
+  const tempPath = `${rosterPath}.tmp`;
+  await fs.writeFile(tempPath, JSON.stringify(roster, null, 2));
+  await fs.rename(tempPath, rosterPath);
 }
 
 // Applies an approved add/remove to the shared roster file. Idempotent -
 // approving the same token twice (e.g. a double click) is a harmless no-op
 // the second time, which is what lets the token stay stateless rather than
 // needing a "have we already used this one" store.
-async function applyApproval(rosterPath, { action, code }) {
+async function updateRoster(rosterPath, { action, code }) {
   const roster = await readRoster(rosterPath);
   const codes = new Set(roster.connectCodes || []);
   const hadCode = codes.has(code);
@@ -314,6 +321,17 @@ async function applyApproval(rosterPath, { action, code }) {
     });
   }
   return changed;
+}
+
+// Approvals run one at a time. Each one reads the roster, changes it and
+// writes it back, so two at once would both start from the same list and the
+// second write would drop the first one's change.
+let lastApproval = Promise.resolve();
+function applyApproval(rosterPath, payload) {
+  const result = lastApproval.then(() => updateRoster(rosterPath, payload));
+  // A failed approval shouldn't block the ones queued behind it.
+  lastApproval = result.catch(() => {});
+  return result;
 }
 
 /**
@@ -397,10 +415,11 @@ function createServer({
     }
 
     // Both run in parallel; neither can fail the request (lookupPlayer
-    // returns null on error, readRoster falls back to an empty roster).
+    // returns null on error, and an unreadable roster counts as empty here
+    // because it's only used for a note in the message).
     const [player, roster] = await Promise.all([
       lookupPlayer(connectCode),
-      readRoster(rosterPath),
+      readRoster(rosterPath).catch(() => ({ connectCodes: [] })),
     ]);
     const onRoster = (roster.connectCodes || []).includes(connectCode);
 
